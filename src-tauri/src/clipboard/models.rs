@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum ClipboardContentType {
     Text,
     Image,
+    Files,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +22,7 @@ pub struct ClipboardItem {
     pub image_size: Option<u64>,
     pub image_filename: Option<String>,
     pub created_at: i64,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone)]

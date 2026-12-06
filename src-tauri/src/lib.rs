@@ -33,7 +33,8 @@ use commands::{
     get_disk_scan_result, get_disk_volume_info, get_preferences, get_process_history, get_snapshot,
     get_workspace_profile, get_workspace_profiles, open_clipboard_url, open_monitor,
     open_preferences, open_process, paste_clipboard_item, paste_plain_clipboard_item,
-    preview_clipboard_item, quit_process_cmd, reveal_clipboard_item, save_monitor_dim,
+    pin_clipboard_item, preview_clipboard_item, quit_process_cmd, reveal_clipboard_item,
+    save_monitor_dim,
     save_workspace_profile, set_menu_bar_visible, start_disk_scan, update_appearance_preferences,
     update_clipboard_preferences, update_general_preferences, update_shortcuts,
 };
@@ -110,6 +111,7 @@ pub fn run() {
             paste_clipboard_item,
             copy_clipboard_item,
             paste_plain_clipboard_item,
+            pin_clipboard_item,
             open_clipboard_url,
             reveal_clipboard_item,
             preview_clipboard_item,

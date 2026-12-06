@@ -70,6 +70,69 @@ thread_local! {
     static IMAGE_SIZE: std::cell::RefCell<(u32, u32)> = std::cell::RefCell::new((0, 0));
 }
 
+// CF_HDROP payload: 20-byte DROPFILES header (fWide=1) then UTF-16 paths, double-NUL terminated.
+fn file_drop_buffer(paths: &[String]) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&20u32.to_le_bytes()); // pFiles: byte offset of first path
+    data.extend_from_slice(&0i32.to_le_bytes()); // pt.x
+    data.extend_from_slice(&0i32.to_le_bytes()); // pt.y
+    data.extend_from_slice(&0i32.to_le_bytes()); // fNC
+    data.extend_from_slice(&1i32.to_le_bytes()); // fWide: UTF-16 paths
+    for path in paths {
+        for unit in path.encode_utf16() {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+        data.extend_from_slice(&0u16.to_le_bytes());
+    }
+    data.extend_from_slice(&0u16.to_le_bytes()); // extra NUL ends the list
+    data
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+
+    const CF_HDROP: u32 = 15;
+
+    if paths.is_empty() {
+        return Err("no file paths".to_string());
+    }
+    let data = file_drop_buffer(paths);
+
+    let hmem = unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, data.len()).map_err(|e| e.to_string())?;
+        let ptr = GlobalLock(h) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(h));
+            return Err("GlobalLock failed".to_string());
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        let _ = GlobalUnlock(h);
+        h
+    };
+
+    unsafe {
+        if let Err(e) = OpenClipboard(None) {
+            let _ = GlobalFree(Some(hmem));
+            return Err(e.to_string());
+        }
+        let _ = EmptyClipboard();
+        let set = SetClipboardData(CF_HDROP, Some(HANDLE(hmem.0)));
+        let _ = CloseClipboard();
+        if let Err(e) = set {
+            let _ = GlobalFree(Some(hmem));
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 pub fn set_image_to_clipboard_delayed(path: String) -> Result<String, String> {
     use windows::core::PCWSTR;
@@ -233,5 +296,20 @@ unsafe extern "system" fn clipboard_wnd_proc(
         }
 
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_drop_buffer;
+
+    #[test]
+    fn file_drop_buffer_has_header_and_double_nul() {
+        let buf = file_drop_buffer(&["C:\\a.txt".into(), "C:\\b.txt".into()]);
+        assert_eq!(&buf[..4], &20u32.to_le_bytes()); // pFiles offset
+        assert_eq!(&buf[16..20], &1i32.to_le_bytes()); // fWide = UTF-16
+        // header + each path utf16 + per-path NUL + final list NUL
+        assert_eq!(buf.len(), 20 + (8 + 1) * 2 + (8 + 1) * 2 + 2);
+        assert_eq!(&buf[buf.len() - 4..], &[0, 0, 0, 0]);
     }
 }

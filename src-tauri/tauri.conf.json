@@ -120,7 +120,7 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$HOME/**"]
+        "scope": ["**"]
       }
     }
   },

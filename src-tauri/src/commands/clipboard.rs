@@ -101,6 +101,33 @@ pub async fn paste_clipboard_item(
                     false
                 }
             }
+            ClipboardContentType::Files => {
+                #[cfg(target_os = "windows")]
+                {
+                    match file_paths(&item) {
+                        Ok(paths) => match crate::clipboard::paste::set_files_to_clipboard(&paths)
+                        {
+                            Ok(()) => {
+                                remember_text(item.text_content.unwrap_or_default());
+                                true
+                            }
+                            Err(e) => {
+                                eprintln!("Files clipboard error: {e}");
+                                false
+                            }
+                        },
+                        Err(e) => {
+                            eprintln!("{e}");
+                            false
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    eprintln!("file paste not supported on this platform");
+                    false
+                }
+            }
         };
 
         if success {
@@ -210,6 +237,18 @@ pub fn clear_clipboard_history(state: State<AppState>, app: AppHandle) -> Result
     Ok(())
 }
 
+#[tauri::command]
+pub fn pin_clipboard_item(
+    state: State<AppState>,
+    app: AppHandle,
+    id: i64,
+    pinned: bool,
+) -> Result<(), String> {
+    state.clipboard.set_pinned(id, pinned)?;
+    let _ = app.emit("clipboard-history-updated", ());
+    Ok(())
+}
+
 fn get_required_item(state: &AppState, id: i64) -> Result<ClipboardItem, String> {
     state
         .clipboard
@@ -237,9 +276,41 @@ fn write_item_to_clipboard(item: ClipboardItem) -> Result<(), String> {
             let signature = set_clipboard_image(&mut clipboard, &path)?;
             remember_image_signature(signature);
         }
+        ClipboardContentType::Files => {
+            #[cfg(target_os = "windows")]
+            {
+                let paths = file_paths(&item)?;
+                crate::clipboard::paste::set_files_to_clipboard(&paths)?;
+                remember_text(item.text_content.unwrap_or_default());
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err("file clipboard not supported on this platform".to_string());
+            }
+        }
     }
 
     Ok(())
+}
+
+fn file_paths(item: &ClipboardItem) -> Result<Vec<String>, String> {
+    let text = item
+        .text_content
+        .as_deref()
+        .ok_or_else(|| "Clipboard item has no paths".to_string())?;
+    let paths: Vec<String> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    // Stored folders carry a trailing separator (UI marker); strip it for paste targets.
+    Ok(paths
+        .into_iter()
+        .map(|p| {
+            let trimmed = p.trim_end_matches(&['\\', '/'][..]);
+            if trimmed.len() < 3 {
+                p
+            } else {
+                trimmed.to_string()
+            }
+        })
+        .collect())
 }
 
 fn plain_text_for_item(item: &ClipboardItem) -> Result<String, String> {
@@ -249,6 +320,7 @@ fn plain_text_for_item(item: &ClipboardItem) -> Result<String, String> {
             .clone()
             .ok_or_else(|| "Clipboard item has no text".to_string()),
         ClipboardContentType::Image => Ok(item.image_path.clone().unwrap_or_default()),
+        ClipboardContentType::Files => Ok(file_paths(item)?.join("\n")),
     }
 }
 

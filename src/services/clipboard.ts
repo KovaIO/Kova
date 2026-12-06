@@ -40,3 +40,7 @@ export async function deleteClipboardItem(id: number): Promise<void> {
 export async function clearClipboardHistory(): Promise<void> {
   await invoke("clear_clipboard_history");
 }
+
+export async function pinClipboardItem(id: number, pinned: boolean): Promise<void> {
+  await invoke("pin_clipboard_item", { id, pinned });
+}
