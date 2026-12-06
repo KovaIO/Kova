@@ -30,6 +30,7 @@
     let listEl: HTMLDivElement | undefined = $state();
     let unlisten: UnlistenFn | undefined;
     let unlistenFocus: UnlistenFn | undefined;
+    let unlistenOpen: UnlistenFn | undefined;
 
     let filteredItems = $derived.by(() => {
         const q = search.trim().toLowerCase();
@@ -58,7 +59,7 @@
     }
 
     async function loadHistory() {
-        loading = true;
+        if (items.length === 0) loading = true;
         try {
             items = await fetchClipboardHistory();
             if (
@@ -193,6 +194,10 @@
                 void loadHistory();
             });
 
+            unlistenOpen = await listen("window-opened", () => {
+                void loadHistory();
+            });
+
             const win = getCurrentWindow();
 
             unlistenFocus = await win.onFocusChanged(({ payload: focused }) => {
@@ -208,6 +213,7 @@
     onDestroy(() => {
         unlisten?.();
         unlistenFocus?.();
+        unlistenOpen?.();
         window.removeEventListener("keydown", onKeydown);
     });
 </script>

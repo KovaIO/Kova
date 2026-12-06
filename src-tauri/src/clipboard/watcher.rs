@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter};
 use crate::{
     app_state::AppState,
     clipboard::{
-        models::{ClipboardContentType, SourceApp},
+        models::{image_content_hash, ClipboardContentType, SourceApp},
         source::{get_foreground_app, is_app_ignored},
     },
 };
@@ -22,25 +22,25 @@ static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 static LAST_CAPTURE: Mutex<LastCapture> = Mutex::new(LastCapture {
     text: None,
-    image_signature: None,
+    image_hash: None,
 });
 
 #[derive(Default)]
 struct LastCapture {
     text: Option<String>,
-    image_signature: Option<String>,
+    image_hash: Option<String>,
 }
 
 pub fn remember_text(text: String) {
     if let Ok(mut g) = LAST_CAPTURE.lock() {
         g.text = Some(text);
-        g.image_signature = None;
+        g.image_hash = None;
     }
 }
 
 pub fn remember_image_signature(sig: String) {
     if let Ok(mut g) = LAST_CAPTURE.lock() {
-        g.image_signature = Some(sig);
+        g.image_hash = Some(sig);
         g.text = None;
     }
 }
@@ -72,20 +72,23 @@ fn start_windows(app: AppHandle, state: AppState) {
     std::thread::Builder::new()
         .name("clipboard-worker".into())
         .spawn(move || {
-            let mut clipboard = match Clipboard::new() {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("clipboard worker: {e}");
-                    return;
+            // Retry instead of exiting: a dead worker is never restarted.
+            let mut clipboard = loop {
+                match Clipboard::new() {
+                    Ok(c) => break c,
+                    Err(e) => {
+                        eprintln!("clipboard worker: {e}");
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
                 }
             };
 
             loop {
                 // Check for pending capture
-                let pending = {
-                    let mut guard = PENDING.lock().unwrap();
-                    guard.take()
-                };
+                let pending = PENDING
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
 
                 if let Some(capture) = pending {
                     let prefs = match state_worker.preferences.get_preferences() {
@@ -96,14 +99,22 @@ fn start_windows(app: AppHandle, state: AppState) {
                         }
                     };
                     if prefs.clipboard.enabled {
-                        if let Err(e) = process_clipboard(
-                            &app_worker,
-                            &state_worker,
-                            &mut clipboard,
-                            capture.source,
-                            &prefs,
-                        ) {
-                            eprintln!("clipboard worker: {e}");
+                        // One bad capture must not kill the worker.
+                        let result = std::panic::catch_unwind(
+                            std::panic::AssertUnwindSafe(|| {
+                                process_clipboard(
+                                    &app_worker,
+                                    &state_worker,
+                                    &mut clipboard,
+                                    capture.source,
+                                    &prefs,
+                                )
+                            }),
+                        );
+                        match result {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => eprintln!("clipboard worker: {e}"),
+                            Err(_) => eprintln!("clipboard worker: capture panicked, continuing"),
                         }
                     }
                 } else {
@@ -205,10 +216,11 @@ fn process_clipboard(
     }
 
     if let Ok(image) = clipboard.get_image() {
-        let signature = format!("{}x{}:{}", image.width, image.height, image.bytes.len());
+        let signature =
+            image_content_hash(&image.bytes, image.width as u32, image.height as u32);
         let is_known = {
             let g = LAST_CAPTURE.lock().map_err(|e| e.to_string())?;
-            g.image_signature.as_ref() == Some(&signature)
+            g.image_hash.as_ref() == Some(&signature)
         };
         if !is_known {
             try_capture_image(app, state, &image, &signature, &source, prefs)?;
@@ -273,10 +285,11 @@ fn process_clipboard_poll(
     }
 
     if let Ok(image) = clipboard.get_image() {
-        let signature = format!("{}x{}:{}", image.width, image.height, image.bytes.len());
+        let signature =
+            image_content_hash(&image.bytes, image.width as u32, image.height as u32);
         let is_known = {
             let g = LAST_CAPTURE.lock().map_err(|e| e.to_string())?;
-            g.image_signature.as_ref() == Some(&signature)
+            g.image_hash.as_ref() == Some(&signature)
         };
         if !is_known {
             try_capture_image(app, state, &image, &signature, &source, prefs)?;
@@ -330,6 +343,7 @@ fn try_capture_text(
             .map(|s| s.path.as_str())
             .filter(|p| !p.is_empty()),
         created_at,
+        None,
     )?;
     let removed = state
         .clipboard
@@ -352,9 +366,9 @@ fn try_capture_image(
 
     if state
         .clipboard
-        .latest_matches(ClipboardContentType::Image, None, Some(&path))?
+        .latest_matches(ClipboardContentType::Image, None, Some(signature))?
     {
-        let _ = std::fs::remove_file(&path);
+        cleanup_image_files(&[path]);
         remember_image_signature(signature.to_string());
         return Ok(false);
     }
@@ -370,6 +384,7 @@ fn try_capture_image(
             .map(|s| s.path.as_str())
             .filter(|p| !p.is_empty()),
         created_at,
+        Some(signature),
     )?;
     let removed = state
         .clipboard
@@ -403,7 +418,48 @@ fn save_image(state: &AppState, image: &ImageData) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     std::fs::write(&path, &buffer).map_err(|e| e.to_string())?;
+
+    write_thumbnail(&img, &path);
+
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Small sidecar so the list doesn't decode full-size images.
+fn write_thumbnail(img: &image::RgbaImage, full_path: &std::path::Path) {
+    let (w, h) = fit_within(img.width(), img.height(), 160);
+    if (w, h) == (img.width(), img.height()) {
+        return; // small enough — list uses the full file
+    }
+
+    let thumb = image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle);
+    let mut buf = Vec::new();
+    let encoded = image::codecs::png::PngEncoder::new_with_quality(
+        &mut buf,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(thumb.as_raw(), w, h, image::ExtendedColorType::Rgba8);
+
+    if let Err(e) = encoded {
+        eprintln!("clipboard thumb encode: {e}");
+        return;
+    }
+    let thumb_path = thumb_path_for(&full_path.to_string_lossy());
+    if let Err(e) = std::fs::write(thumb_path, buf) {
+        eprintln!("clipboard thumb write: {e}");
+    }
+}
+
+fn fit_within(w: u32, h: u32, max: u32) -> (u32, u32) {
+    if w <= max && h <= max {
+        return (w, h);
+    }
+    let scale = (max as f64 / w.max(h) as f64).min(1.0);
+    (((w as f64 * scale) as u32).max(1), ((h as f64 * scale) as u32).max(1))
+}
+
+pub fn thumb_path_for(image_path: &str) -> String {
+    format!("{image_path}.thumb.png")
 }
 
 fn is_own_process(source: &SourceApp) -> bool {
@@ -452,6 +508,7 @@ fn emit_updated(app: &AppHandle) {
 pub fn cleanup_image_files(paths: &[String]) {
     for p in paths {
         let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(thumb_path_for(p));
     }
 }
 

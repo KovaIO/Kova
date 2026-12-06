@@ -1,4 +1,7 @@
 #[cfg(target_os = "windows")]
+use crate::clipboard::models::image_content_hash;
+
+#[cfg(target_os = "windows")]
 pub fn simulate_paste() {
     use std::mem::size_of;
     use winapi::um::winuser::{SendInput, INPUT, KEYEVENTF_KEYUP, VK_CONTROL};
@@ -85,7 +88,7 @@ pub fn set_image_to_clipboard_delayed(path: String) -> Result<String, String> {
     let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    let signature = format!("{}x{}:{}", width, height, rgba.len());
+    let signature = image_content_hash(rgba.as_raw(), width, height);
 
     // Pre-convert to BGR so wnd_proc just needs to copy memory
     let mut bgr: Vec<u8> = Vec::with_capacity((width * height * 4) as usize);

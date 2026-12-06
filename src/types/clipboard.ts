@@ -74,10 +74,6 @@ export function formatFileSize(bytes: number | null | undefined): string {
   return `${bytes} B`;
 }
 
-export function imageFolder(path: string | null | undefined): string {
-  if (!path) return "";
-  const normalized = path.replace(/\\/g, "/");
-  const index = normalized.lastIndexOf("/");
-  if (index <= 0) return normalized;
-  return `${normalized.slice(0, index + 1)}`;
+export function thumbPathFor(path: string): string {
+  return `${path}.thumb.png`;
 }

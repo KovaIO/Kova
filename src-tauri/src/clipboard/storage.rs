@@ -64,19 +64,21 @@ impl ClipboardStorage {
         source_app: Option<&str>,
         source_app_path: Option<&str>,
         created_at: i64,
+        content_hash: Option<&str>,
     ) -> Result<i64> {
         let type_str = content_type.as_str();
 
         self.conn.execute(
-            "INSERT INTO clipboard_history (content_type, text_content, image_path, source_app, source_app_path, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO clipboard_history (content_type, text_content, image_path, source_app, source_app_path, created_at, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 type_str,
                 text_content,
                 image_path,
                 source_app,
                 source_app_path,
-                created_at
+                created_at,
+                content_hash
             ],
         )?;
 
@@ -161,10 +163,10 @@ impl ClipboardStorage {
         &self,
         content_type: ClipboardContentType,
         text_content: Option<&str>,
-        image_path: Option<&str>,
+        image_hash: Option<&str>,
     ) -> Result<bool> {
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, text_content, image_path
+            "SELECT content_type, text_content, content_hash
              FROM clipboard_history
              ORDER BY created_at DESC, id DESC
              LIMIT 1",
@@ -178,13 +180,20 @@ impl ClipboardStorage {
             ))
         })?;
 
-        let Some(Ok((latest_type, latest_text, latest_image))) = rows.next() else {
+        let Some(Ok((latest_type, latest_text, latest_hash))) = rows.next() else {
             return Ok(false);
         };
 
-        Ok(latest_type == content_type.as_str()
-            && latest_text.as_deref() == text_content
-            && latest_image.as_deref() == image_path)
+        if latest_type != content_type.as_str() {
+            return Ok(false);
+        }
+
+        Ok(match content_type {
+            ClipboardContentType::Text => latest_text.as_deref() == text_content,
+            ClipboardContentType::Image => {
+                image_hash.is_some() && latest_hash.as_deref() == image_hash
+            }
+        })
     }
 }
 
@@ -277,4 +286,71 @@ fn image_metadata(path: Option<&str>) -> (Option<u32>, Option<u32>, Option<u64>,
     }
 
     (None, None, image_size, image_filename)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem_storage() -> ClipboardStorage {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content_type TEXT NOT NULL,
+                text_content TEXT,
+                image_path TEXT,
+                source_app TEXT,
+                source_app_path TEXT,
+                created_at INTEGER NOT NULL,
+                content_hash TEXT
+            );",
+        )
+        .unwrap();
+        ClipboardStorage { conn }
+    }
+
+    #[test]
+    fn image_dedupe_compares_latest_content_hash() {
+        let s = mem_storage();
+        s.insert_item(
+            ClipboardContentType::Image,
+            None,
+            Some("C:\\img\\a.png"),
+            None,
+            None,
+            100,
+            Some("hash-a"),
+        )
+        .unwrap();
+
+        assert!(s
+            .latest_matches(ClipboardContentType::Image, None, Some("hash-a"))
+            .unwrap());
+        // different image, same dimensions: must NOT dedupe
+        assert!(!s
+            .latest_matches(ClipboardContentType::Image, None, Some("hash-b"))
+            .unwrap());
+        assert!(!s
+            .latest_matches(ClipboardContentType::Image, None, None)
+            .unwrap());
+
+        // a newer item on top replaces the comparison basis
+        s.insert_item(
+            ClipboardContentType::Text,
+            Some("hello"),
+            None,
+            None,
+            None,
+            101,
+            None,
+        )
+        .unwrap();
+        assert!(!s
+            .latest_matches(ClipboardContentType::Image, None, Some("hash-a"))
+            .unwrap());
+        assert!(s
+            .latest_matches(ClipboardContentType::Text, Some("hello"), None)
+            .unwrap());
+    }
 }
