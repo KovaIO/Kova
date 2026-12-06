@@ -48,7 +48,8 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             image_path TEXT,
             source_app TEXT,
             source_app_path TEXT,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            content_hash TEXT
         );
 
         CREATE TABLE IF NOT EXISTS workspace_profiles (

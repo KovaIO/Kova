@@ -5,7 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::{
     app_state::AppState,
     clipboard::{
-        models::{ClipboardContentType, ClipboardItem},
+        models::{image_content_hash, ClipboardContentType, ClipboardItem},
         paste::simulate_paste,
         watcher::{
             clear_history_files, delete_item_files, remember_image_signature, remember_text,
@@ -113,8 +113,11 @@ pub async fn paste_clipboard_item(
 }
 
 #[tauri::command]
-pub fn copy_clipboard_item(state: State<AppState>, id: i64) -> Result<(), String> {
-    write_item_to_clipboard(&state, id)
+pub async fn copy_clipboard_item(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let item = get_required_item(&state, id)?;
+    tokio::task::spawn_blocking(move || write_item_to_clipboard(item))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -214,8 +217,7 @@ fn get_required_item(state: &AppState, id: i64) -> Result<ClipboardItem, String>
         .ok_or_else(|| "Clipboard item not found".to_string())
 }
 
-fn write_item_to_clipboard(state: &AppState, id: i64) -> Result<(), String> {
-    let item = get_required_item(state, id)?;
+fn write_item_to_clipboard(item: ClipboardItem) -> Result<(), String> {
     let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
 
     match item.content_type {
@@ -265,7 +267,7 @@ fn set_clipboard_image(clipboard: &mut Clipboard, path: &str) -> Result<String, 
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     let raw = rgba.into_raw();
-    let signature = format!("{}x{}:{}", width, height, raw.len());
+    let signature = image_content_hash(&raw, width, height);
     let data = ImageData {
         width: width as usize,
         height: height as usize,

@@ -6,10 +6,10 @@
     import {
         formatClipboardTime,
         formatFileSize,
-        imageFolder,
         isRasterIcon,
         isUrl,
         previewText,
+        thumbPathFor,
     } from "$types/clipboard";
     import {
         copyClipboardItem,
@@ -32,14 +32,22 @@
     let { item, expanded = false, highlight = "", ontoggle, onchanged }: Props = $props();
 
     let thumbFailed = $state(false);
+    let fullFailed = $state(false);
 
     let preview = $derived(previewText(item, expanded ? 800 : 180));
     let timeLabel = $derived(formatClipboardTime(item.created_at));
     let imageSrc = $derived(
-        item.image_path && !thumbFailed
-            ? convertFileSrc(item.image_path)
+        item.image_path && !fullFailed
+            ? convertFileSrc(
+                  thumbFailed ? item.image_path : thumbPathFor(item.image_path),
+              )
             : null,
     );
+
+    function onImageError() {
+        if (thumbFailed) fullFailed = true;
+        else thumbFailed = true;
+    }
     let showUrlAction = $derived(isUrl(item));
     let showFileActions = $derived(
         item.content_type === "image" && !!item.image_path,
@@ -83,7 +91,7 @@
                         class="thumb"
                         src={imageSrc}
                         alt=""
-                        onerror={() => (thumbFailed = true)}
+                        onerror={onImageError}
                     />
                 {:else}
                     <div class="thumb placeholder">

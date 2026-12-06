@@ -26,23 +26,23 @@ impl ClipboardService {
         let removed = self.trim_to_limit(limit)?;
         cleanup_image_files(&removed);
 
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         let max = effective_history_limit(limit);
         storage.list_history(max, search).map_err(|e| e.to_string())
     }
 
     pub fn get_item(&self, id: i64) -> Result<Option<ClipboardItem>, String> {
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage.get_item(id).map_err(|e| e.to_string())
     }
 
     pub fn delete_item(&self, id: i64) -> Result<Option<String>, String> {
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage.delete_item(id).map_err(|e| e.to_string())
     }
 
     pub fn clear_history(&self) -> Result<Vec<String>, String> {
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage.clear_history().map_err(|e| e.to_string())
     }
 
@@ -54,8 +54,9 @@ impl ClipboardService {
         source_app: Option<&str>,
         source_app_path: Option<&str>,
         created_at: i64,
+        content_hash: Option<&str>,
     ) -> Result<i64, String> {
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage
             .insert_item(
                 content_type,
@@ -64,6 +65,7 @@ impl ClipboardService {
                 source_app,
                 source_app_path,
                 created_at,
+                content_hash,
             )
             .map_err(|e| e.to_string())
     }
@@ -72,11 +74,11 @@ impl ClipboardService {
         &self,
         content_type: ClipboardContentType,
         text_content: Option<&str>,
-        image_path: Option<&str>,
+        image_hash: Option<&str>,
     ) -> Result<bool, String> {
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage
-            .latest_matches(content_type, text_content, image_path)
+            .latest_matches(content_type, text_content, image_hash)
             .map_err(|e| e.to_string())
     }
 
@@ -86,7 +88,7 @@ impl ClipboardService {
             return Ok(vec![]);
         }
 
-        let storage = self.storage.lock().map_err(|e| e.to_string())?;
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage.trim_to_limit(max).map_err(|e| e.to_string())
     }
 }
