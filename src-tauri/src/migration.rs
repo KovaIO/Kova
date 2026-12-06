@@ -52,6 +52,9 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             content_hash TEXT
         );
 
+        CREATE INDEX IF NOT EXISTS idx_clipboard_created
+            ON clipboard_history(created_at, id);
+
         CREATE TABLE IF NOT EXISTS workspace_profiles (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,

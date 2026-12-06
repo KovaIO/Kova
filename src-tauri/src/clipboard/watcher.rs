@@ -321,6 +321,11 @@ fn try_capture_text(
         }
     }
 
+    // shortcut: 1 MB cap, raise if users report missing large copies
+    if text.len() > 1_000_000 {
+        return Ok(false);
+    }
+
     if prefs.clipboard.ignore_passwords && looks_like_password(&text) {
         return Ok(false);
     }

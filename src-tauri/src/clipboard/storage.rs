@@ -14,6 +14,7 @@ pub struct ClipboardStorage {
 impl ClipboardStorage {
     pub fn new(db_path: PathBuf) -> Result<Self> {
         let conn = Connection::open(db_path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { conn })
     }
 

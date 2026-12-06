@@ -79,10 +79,15 @@
 
     function selectByOffset(offset: number) {
         if (filteredItems.length === 0) return;
-        const base = expandedIndex < 0 ? 0 : expandedIndex;
-        const next =
-            (base + offset + filteredItems.length) % filteredItems.length;
-        expandedId = filteredItems[next]?.id ?? null;
+        if (expandedIndex < 0) {
+            const target =
+                offset > 0 ? filteredItems[0] : filteredItems[filteredItems.length - 1];
+            expandedId = target?.id ?? null;
+        } else {
+            const next =
+                (expandedIndex + offset + filteredItems.length) % filteredItems.length;
+            expandedId = filteredItems[next]?.id ?? null;
+        }
         scrollExpandedIntoView();
     }
 
@@ -119,7 +124,13 @@
             return;
         }
 
-        if (expandedId === null) {
+        if (event.key === "Escape" && searchFocused) {
+            search = "";
+            searchInput?.blur();
+            return;
+        }
+
+        if (expandedId === null && !searchFocused) {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 if (filteredItems[0]) expandedId = filteredItems[0].id;
@@ -127,7 +138,8 @@
             return;
         }
 
-        if (searchFocused && event.key !== "Escape") return;
+        // While typing, only Enter (paste the selection) is handled here
+        if (searchFocused && event.key !== "Enter") return;
 
         if (event.key === "o" || event.key === "O") {
             event.preventDefault();
@@ -149,6 +161,9 @@
 
         if (event.key === "Enter") {
             event.preventDefault();
+            if (expandedId === null && filteredItems[0]) {
+                expandedId = filteredItems[0].id;
+            }
             if (expandedItem && isUrl(expandedItem)) {
                 void runOnExpanded(openClipboardUrl);
             } else {

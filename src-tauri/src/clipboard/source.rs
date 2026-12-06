@@ -20,14 +20,14 @@ pub fn get_foreground_app() -> Option<SourceApp> {
 }
 
 pub fn is_app_ignored(foreground: &SourceApp, ignored: &[InstalledApp]) -> bool {
-    let exe = foreground.path.to_lowercase();
+    let exe = foreground.path.to_lowercase().replace('\\', "/");
 
     ignored.iter().any(|app| {
         if app.path.is_empty() {
             return app.name.eq_ignore_ascii_case(&foreground.name);
         }
 
-        let ignored_path = app.path.to_lowercase();
+        let ignored_path = app.path.to_lowercase().replace('\\', "/");
 
         if exe.is_empty() {
             return app.name.eq_ignore_ascii_case(&foreground.name);
