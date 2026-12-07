@@ -34,9 +34,9 @@ use commands::{
     get_workspace_profile, get_workspace_profiles, open_clipboard_url, open_monitor,
     open_preferences, open_process, paste_clipboard_item, paste_plain_clipboard_item,
     pin_clipboard_item, preview_clipboard_item, quit_process_cmd, reveal_clipboard_item,
-    save_monitor_dim,
-    save_workspace_profile, set_menu_bar_visible, start_disk_scan, update_appearance_preferences,
-    update_clipboard_preferences, update_general_preferences, update_shortcuts,
+    save_monitor_dim, save_workspace_profile, set_menu_bar_visible, start_disk_scan,
+    update_appearance_preferences, update_clipboard_preferences, update_general_preferences,
+    update_shortcuts,
 };
 
 use clipboard::start_clipboard_watcher;
@@ -145,13 +145,17 @@ pub fn run() {
 
             app.manage(app_state.clone());
 
+            // debug builds skip autostart
+            #[allow(unused_variables)]
             if let Ok(prefs) = app_state.preferences.get_preferences() {
-                use tauri_plugin_autostart::ManagerExt;
-                let autostart = app.autolaunch();
-                if prefs.general.launch_at_startup {
-                    let _ = autostart.enable();
-                } else {
-                    let _ = autostart.disable();
+                #[cfg(not(debug_assertions))]
+                {
+                    use tauri_plugin_autostart::ManagerExt;
+                    if prefs.general.launch_at_startup {
+                        let _ = app.autolaunch().enable();
+                    } else {
+                        let _ = app.autolaunch().disable();
+                    }
                 }
 
                 #[cfg(target_os = "macos")]
