@@ -540,8 +540,9 @@ fn unix_now() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::delete_dir_contents;
+    use super::{delete_dir_contents, is_path_deletable};
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn delete_dir_contents_does_not_follow_junctions() {
         let base = std::env::temp_dir().join(format!("kova_jtest_{}", std::process::id()));
@@ -566,6 +567,52 @@ mod tests {
         // junction target untouched, regular file removed
         assert!(external.join("secret.txt").exists());
         assert!(!payload.join("file.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Unix twin of the junction test: a directory symlink must be removed as a
+    /// link, never followed into its target (same data-loss risk on macOS/Linux).
+    #[cfg(unix)]
+    #[test]
+    fn delete_dir_contents_does_not_follow_symlinks() {
+        let base = std::env::temp_dir().join(format!("kova_symtest_{}", std::process::id()));
+        let root = base.join("root");
+        let payload = root.join("payload");
+        let external = base.join("external");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(payload.join("file.txt"), "x").unwrap();
+        std::fs::write(external.join("secret.txt"), "keep").unwrap();
+
+        std::os::unix::fs::symlink(&external, payload.join("link")).unwrap();
+
+        delete_dir_contents(&root).unwrap();
+
+        // symlink target untouched, regular file removed
+        assert!(external.join("secret.txt").exists());
+        assert!(!payload.join("file.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_path_deletable_only_allows_canonical_paths_under_roots() {
+        let base = std::env::temp_dir().join(format!("kova_roots_{}", std::process::id()));
+        let root = base.join("allowed");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // sibling whose name starts with the root's name: prefix trick must fail
+        std::fs::create_dir_all(base.join("allowed_evil")).unwrap();
+
+        let roots = vec![root.to_string_lossy().to_string()];
+
+        assert!(is_path_deletable(&root, &roots)); // root itself is a deletable target
+        assert!(is_path_deletable(&root.join("sub"), &roots));
+        assert!(!is_path_deletable(&base.join("allowed_evil"), &roots));
+        assert!(!is_path_deletable(&base, &roots)); // parent of root
+        // `..` must resolve before the prefix check
+        assert!(!is_path_deletable(&root.join("..").join("allowed_evil"), &roots));
+        assert!(!is_path_deletable(&root.join("missing"), &roots)); // nonexistent
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -1904,3 +1904,23 @@ pub fn primary_mount_path() -> String {
         "/".to_string()
     }
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::parse_first_csv_field;
+
+    #[test]
+    fn csv_first_field_handles_quoted_image_names() {
+        // tasklist output: image names are quoted, later fields may contain commas
+        assert_eq!(
+            parse_first_csv_field(r#""chrome.exe","12345","Console","1","123,456 K""#),
+            "chrome.exe"
+        );
+        assert_eq!(
+            parse_first_csv_field("taskhostw.exe,789,Services,0,5,000 K"),
+            "taskhostw.exe"
+        );
+        // malformed line without a closing quote still yields the name
+        assert_eq!(parse_first_csv_field(r#""orphan.exe"#), "orphan.exe");
+    }
+}
