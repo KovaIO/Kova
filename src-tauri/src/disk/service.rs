@@ -24,17 +24,13 @@ use crate::metrics::disk::{find_disk_index, primary_disk_metrics};
 pub struct DiskService {
     storage: Mutex<DiskStorage>,
     scanning: Mutex<bool>,
-    allowed_roots: Mutex<Vec<String>>,
 }
 
 impl DiskService {
     pub fn new(storage: DiskStorage) -> Self {
-        let roots = scan_targets().into_iter().map(|t| t.path).collect();
-
         Self {
             storage: Mutex::new(storage),
             scanning: Mutex::new(false),
-            allowed_roots: Mutex::new(roots),
         }
     }
 
@@ -129,11 +125,15 @@ impl DiskService {
             .get_scan_result()
             .ok_or_else(|| "No scan results available".to_string())?;
 
-        let allowed = self
-            .allowed_roots
-            .lock()
-            .map_err(|e| e.to_string())?
-            .clone();
+        // Fresh targets: roots frozen at startup miss targets created later
+        let allowed: Vec<String> = scan_targets()
+            .into_iter()
+            .map(|t| match t.kind {
+                // A glob path can't canonicalize; validate its parent dir instead
+                ScanTargetKind::Pattern { parent, .. } => parent,
+                _ => t.path,
+            })
+            .collect();
 
         let mut freed = 0u64;
         let mut deleted_ids = Vec::new();
@@ -173,11 +173,16 @@ impl DiskService {
             }
 
             // Check path is within allowed roots
-            if !is_path_deletable(Path::new(&item.path), &allowed) {
+            let kind = item.scan_target_kind();
+            let check = match &kind {
+                ScanTargetKind::Pattern { parent, .. } => Path::new(parent),
+                _ => Path::new(&item.path),
+            };
+            if !is_path_deletable(check, &allowed) {
                 continue;
             }
 
-            match delete_path_by_kind(&item.path, &item.scan_target_kind()) {
+            match delete_path_by_kind(&item.path, &kind) {
                 Ok(()) => {
                     freed += item.size_bytes;
                     deleted_ids.push(id.clone());
@@ -223,11 +228,13 @@ impl DiskService {
         let service = Arc::clone(self);
         let result = tauri::async_runtime::spawn_blocking(move || service.scan_blocking(&app))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
 
-        {
-            let mut scanning = self.scanning.lock().map_err(|e| e.to_string())?;
-            *scanning = false;
+        // Clear the flag even if the task panicked, or scanning sticks forever
+        match self.scanning.lock() {
+            Ok(mut scanning) => *scanning = false,
+            Err(poisoned) => *poisoned.into_inner() = false,
         }
 
         result
@@ -391,6 +398,13 @@ fn delete_path(path: &Path) -> Result<(), String> {
     // Fallback: delete files one by one, skip locked ones
     delete_dir_contents(path)?;
 
+    // Leftovers mean locked files: fail so the item isn't counted as freed
+    if let Ok(mut entries) = std::fs::read_dir(path) {
+        if entries.next().is_some() {
+            return Err("some files are locked or in use".into());
+        }
+    }
+
     // Try removing the now-empty directory
     let _ = std::fs::remove_dir(path);
     Ok(())
@@ -436,8 +450,10 @@ fn delete_path_by_kind(path_str: &str, kind: &ScanTargetKind) -> Result<(), Stri
 /// After files are deleted, tries to remove empty subdirectories.
 fn delete_dir_contents(dir: &Path) -> Result<(), String> {
     let mut stack = vec![dir.to_path_buf()];
+    let mut visited = Vec::new();
 
     while let Some(current) = stack.pop() {
+        visited.push(current.clone());
         let Ok(entries) = std::fs::read_dir(&current) else {
             continue;
         };
@@ -457,6 +473,11 @@ fn delete_dir_contents(dir: &Path) -> Result<(), String> {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+    }
+
+    // Children are always visited after their parents, so reverse is deepest-first
+    for d in visited.iter().rev() {
+        let _ = std::fs::remove_dir(d);
     }
 
     Ok(())

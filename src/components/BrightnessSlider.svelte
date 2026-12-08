@@ -23,9 +23,7 @@
         if (!throttleTimer) {
             throttleTimer = setTimeout(() => {
                 throttleTimer = null;
-                if (dragging) {
-                    onchange(localValue);
-                }
+                onchange(localValue);
             }, 30);
         }
     }

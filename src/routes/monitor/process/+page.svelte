@@ -40,6 +40,8 @@
     let cpuHistory: number[] = [];
     let ramHistory: number[] = [];
     let networkHistory: number[] = [];
+    // Maps bar position to the global snapshot index get_snapshot expects
+    let historyIndices: number[] = [];
 
     let ramMax = 1;
     let netMax = 1;
@@ -51,13 +53,13 @@
     let prevHistoryLength = 0;
 
     async function loadProcess() {
-        const [cpuH, ramH, netH] = await invoke<[number[], number[], number[]]>(
-            "get_process_history",
-            { pid },
-        );
+        const [cpuH, ramH, netH, snapIndices] = await invoke<
+            [number[], number[], number[], number[]]
+        >("get_process_history", { pid });
         cpuHistory = cpuH;
         ramHistory = ramH;
         networkHistory = netH;
+        historyIndices = snapIndices;
         ramMax = Math.max(...ramH, 1);
         netMax = Math.max(...netH, 1);
 
@@ -82,9 +84,10 @@
                   : cpuHistory;
         prevHistoryLength = history.length;
 
-        const snap = await invoke<Metrics>("get_snapshot", { index });
-
-        applySnapshot(snap);
+        const snap = await invoke<Metrics | null>("get_snapshot", {
+            index: historyIndices[index] ?? index,
+        });
+        if (snap) applySnapshot(snap);
     }
 
     async function exitHistoryMode() {

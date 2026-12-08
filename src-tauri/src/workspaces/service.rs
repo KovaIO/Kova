@@ -111,7 +111,8 @@ impl WorkspaceService {
             (0..profile.apps.len()).map(|_| None).collect();
 
         // Phase 2a: Non-browser groups — match existing windows, launch missing
-        let mut global_used_windows: Vec<usize> = Vec::new();
+        // Identity is the window handle: enumerate indices differ per group list
+        let mut claimed: std::collections::HashSet<usize> = std::collections::HashSet::new();
 
         for (_key, group) in &non_browser_groups {
             let reference_app = &profile.apps[group.indices[0]];
@@ -119,15 +120,9 @@ impl WorkspaceService {
 
             let mut unmatched_indices: Vec<usize> = Vec::new();
             for &idx in &group.indices {
-                if let Some(window) = open_windows.iter().enumerate().find_map(|(j, w)| {
-                    if global_used_windows.contains(&j) {
-                        None
-                    } else {
-                        global_used_windows.push(j);
-                        Some(w.clone())
-                    }
-                }) {
-                    final_windows[idx] = Some(window);
+                if let Some(window) = open_windows.iter().find(|w| !claimed.contains(&w.handle)) {
+                    claimed.insert(window.handle);
+                    final_windows[idx] = Some(window.clone());
                 } else {
                     unmatched_indices.push(idx);
                 }
@@ -145,7 +140,9 @@ impl WorkspaceService {
         for entry in &browser_entries {
             let ref_app = &profile.apps[entry.layout_idx];
             for w in find_all_windows(ref_app) {
-                if !all_browser_windows.iter().any(|bw| bw.handle == w.handle) {
+                if !all_browser_windows.iter().any(|bw| bw.handle == w.handle)
+                    && !claimed.contains(&w.handle)
+                {
                     all_browser_windows.push(w);
                 }
             }
@@ -177,6 +174,7 @@ impl WorkspaceService {
         // Step 3: Assign matched windows
         for (i, entry) in browser_entries.iter().enumerate() {
             if let Some(w) = matched_windows[i].take() {
+                claimed.insert(w.handle);
                 final_windows[entry.layout_idx] = Some(w);
             }
         }
@@ -194,7 +192,14 @@ impl WorkspaceService {
         }
 
         // Phase 3: Position existing windows immediately, poll for new ones
-        let used_handles = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<usize>::new()));
+        // Pre-seed with windows already assigned in Phase 2 so polls can't steal them
+        let used_handles = std::sync::Arc::new(tokio::sync::Mutex::new(
+            final_windows
+                .iter()
+                .flatten()
+                .map(|w| w.handle)
+                .collect::<Vec<usize>>(),
+        ));
         let mut handles = Vec::new();
         for i in 0..profile.apps.len() {
             let app = profile.apps[i].clone();

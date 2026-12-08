@@ -208,11 +208,11 @@ pub fn is_any_process_running(processes: &[String]) -> bool {
             .arg("CSV")
             .arg("/NH")
             .output();
+        let wanted: Vec<&str> = processes.iter().map(|s| s.as_str()).collect();
         if let Ok(out) = output {
             let stdout = String::from_utf8_lossy(&out.stdout);
             // CSV format: "Image Name","PID","Session Name","Session#","Mem Usage"
             // /NH omits the header row
-            let wanted: Vec<&str> = processes.iter().map(|s| s.as_str()).collect();
             for line in stdout.lines() {
                 let line = line.trim();
                 if line.is_empty() {
@@ -223,6 +223,16 @@ pub fn is_any_process_running(processes: &[String]) -> bool {
                 if !image_name.is_empty()
                     && wanted.iter().any(|w| image_name.eq_ignore_ascii_case(w))
                 {
+                    return true;
+                }
+            }
+        }
+
+        // Windows Update runs hosted in svchost.exe; check the service state instead
+        if wanted.iter().any(|w| w.eq_ignore_ascii_case("wuauserv.exe")) {
+            if let Ok(out) = Command::new("sc").args(["query", "wuauserv"]).output() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if text.contains("RUNNING") || text.contains("START_PENDING") {
                     return true;
                 }
             }
@@ -238,8 +248,9 @@ pub fn is_any_process_running(processes: &[String]) -> bool {
                 if line.is_empty() {
                     continue;
                 }
-                // comm is the bare executable name, e.g. "Google Chrome"
-                if processes.iter().any(|p| line.eq_ignore_ascii_case(p)) {
+                // comm prints full paths for app bundles; compare the basename
+                let base = line.rsplit('/').next().unwrap_or(line);
+                if processes.iter().any(|p| base.eq_ignore_ascii_case(p)) {
                     return true;
                 }
             }

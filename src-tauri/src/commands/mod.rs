@@ -22,6 +22,6 @@ pub use preferences::*;
 pub use processes::{force_quit_process_cmd, get_process_history, quit_process_cmd};
 pub use windows::*;
 pub use workspaces::{
-    apply_workspace, delete_workspace_profile, get_workspace_profile, get_workspace_profiles,
+    apply_workspace, delete_workspace_profile, get_workspace_profiles,
     save_workspace_profile,
 };

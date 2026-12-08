@@ -7,17 +7,6 @@ pub fn get_workspace_profiles(state: State<AppState>) -> Result<Vec<WorkspacePro
 }
 
 #[tauri::command]
-pub fn get_workspace_profile(
-    profile_id: String,
-    state: State<AppState>,
-) -> Result<Option<WorkspaceProfile>, String> {
-    state
-        .workspaces
-        .get_profile(&profile_id)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub fn save_workspace_profile(
     profile: WorkspaceProfile,
     state: State<AppState>,

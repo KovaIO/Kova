@@ -134,9 +134,8 @@
                   : cpuHistory;
         prevHistoryLength = history.length;
 
-        const snap = await invoke<Metrics>("get_snapshot", { index });
-
-        liveProcesses = snap.processes;
+        const snap = await invoke<Metrics | null>("get_snapshot", { index });
+        if (snap) liveProcesses = snap.processes;
     }
 
     async function exitHistoryMode() {
