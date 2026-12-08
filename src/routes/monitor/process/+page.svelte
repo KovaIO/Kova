@@ -290,14 +290,14 @@
                 <button
                     type="button"
                     class="action-button danger"
-                    onclick={() => quitProcess(false)}
+                    onclick={() => quitProcess(true)}
                 >
                     Force quit
                 </button>
                 <button
                     type="button"
                     class="action-button"
-                    onclick={() => quitProcess(true)}
+                    onclick={() => quitProcess(false)}
                 >
                     Quit
                 </button>

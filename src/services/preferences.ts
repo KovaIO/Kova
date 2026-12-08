@@ -36,6 +36,10 @@ async function updateSection<S extends UpdatableSection>(
 
   const prefs = { ...current[section], ...patch };
 
+  preferences.update((c) =>
+    c ? ({ ...c, [section]: { ...c[section], ...patch } } as Preferences) : c,
+  );
+
   await invoke(UPDATE_COMMANDS[section], { prefs });
 }
 

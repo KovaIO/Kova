@@ -442,25 +442,44 @@ fn delete_dir_contents(dir: &Path) -> Result<(), String> {
             continue;
         };
 
-        let mut subdirs = Vec::new();
-
         for entry in entries.flatten() {
-            let entry_path = entry.path();
-            if entry_path.is_dir() {
-                subdirs.push(entry_path);
+            // Never follow links: a junction inside Temp can point anywhere
+            if is_link(&entry) {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
             } else {
                 // Try to delete file, skip if locked
-                let _ = std::fs::remove_file(&entry_path);
+                let _ = std::fs::remove_file(entry.path());
             }
-        }
-
-        // Process subdirectories depth-first
-        for sub in subdirs {
-            stack.push(sub);
         }
     }
 
     Ok(())
+}
+
+/// True for symlinks and, on Windows, any reparse point (junctions, mount points).
+fn is_link(entry: &std::fs::DirEntry) -> bool {
+    if entry.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also covers junctions, which is_symlink misses
+        entry
+            .metadata()
+            .map(|m| m.file_attributes() & 0x400 != 0)
+            .unwrap_or(true)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn volume_label() -> String {
@@ -496,4 +515,37 @@ fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_dir_contents;
+
+    #[test]
+    fn delete_dir_contents_does_not_follow_junctions() {
+        let base = std::env::temp_dir().join(format!("kova_jtest_{}", std::process::id()));
+        let root = base.join("root");
+        let payload = root.join("payload");
+        let external = base.join("external");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(payload.join("file.txt"), "x").unwrap();
+        std::fs::write(external.join("secret.txt"), "keep").unwrap();
+
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(payload.join("link"))
+            .arg(&external)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+
+        delete_dir_contents(&root).unwrap();
+
+        // junction target untouched, regular file removed
+        assert!(external.join("secret.txt").exists());
+        assert!(!payload.join("file.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

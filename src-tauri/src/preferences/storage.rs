@@ -140,16 +140,18 @@ impl PreferencesStorage {
     }
 
     pub fn save_clipboard_preferences(&self, prefs: &ClipboardPreferences) -> Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "UPDATE clipboard_preferences SET enabled = ?1, history_limit = ?2, ignore_passwords = ?3",
             params![ prefs.enabled, prefs.history_limit, prefs.ignore_passwords ], )?;
-        self.conn.execute("DELETE FROM ignored_apps", [])?;
+        tx.execute("DELETE FROM ignored_apps", [])?;
         for app in &prefs.ignored_apps {
-            self.conn.execute(
-                "INSERT INTO ignored_apps ( name, path ) VALUES (?1, ?2)",
+            tx.execute(
+                "INSERT OR IGNORE INTO ignored_apps ( name, path ) VALUES (?1, ?2)",
                 params![app.name, app.path],
             )?;
         }
+        tx.commit()?;
         Ok(())
     }
 

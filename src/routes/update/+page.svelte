@@ -7,6 +7,7 @@
     let version = "";
     let notes = "";
     let installing = false;
+    let error = "";
 
     onMount(async () => {
         const update = await invoke<{ version: string; notes: string } | null>(
@@ -25,6 +26,7 @@
             await invoke("install_update");
         } catch (e) {
             installing = false;
+            error = String(e);
         }
     }
 
@@ -46,6 +48,10 @@
                 <h2>What's New</h2>
                 <p>{notes}</p>
             </div>
+        {/if}
+
+        {#if error}
+            <p class="error">{error}</p>
         {/if}
 
         <div class="actions">
@@ -131,6 +137,12 @@
         display: flex;
         gap: 8px;
         justify-content: flex-end;
+    }
+
+    .error {
+        font-size: 12px;
+        color: #f87171;
+        margin: 0;
     }
 
     .btn-secondary,

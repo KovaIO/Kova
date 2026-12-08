@@ -107,14 +107,23 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         *dl = true;
     }
 
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let update = updater.check().await.map_err(|e| e.to_string())?;
-    let update = update.ok_or("no update available")?;
+    let result = async {
+        let updater = app.updater().map_err(|e| e.to_string())?;
+        let update = updater.check().await.map_err(|e| e.to_string())?;
+        let update = update.ok_or("no update available")?;
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())
+    }
+    .await;
 
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
+    if let Err(e) = result {
+        if let Ok(mut dl) = state.downloading.lock() {
+            *dl = false;
+        }
+        return Err(e);
+    }
 
     app.restart();
 }
