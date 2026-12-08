@@ -106,7 +106,9 @@ pub fn handle_action(app: &tauri::AppHandle, action: &ShortcutAction) {
             toggle_window(app, "monitor");
         }
         ShortcutAction::OpenMenubarPopover => {
-            let window = app.get_webview_window("home").unwrap();
+            let Some(window) = app.get_webview_window("home") else {
+                return;
+            };
             let is_open = app.state::<IsOpen>();
             if is_open.0.load(Ordering::Relaxed) {
                 hide_window(&window);

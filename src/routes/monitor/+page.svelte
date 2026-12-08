@@ -148,7 +148,8 @@
 
     function updateGraph(m: Metrics) {
         if (m.ram_total > 0) ramTotal = m.ram_total;
-        if (m.network_bps > networkPeak) networkPeak = m.network_bps;
+        // Peak follows the visible history window so the scale recovers after a spike
+        networkPeak = Math.max(m.network_bps, ...m.network_history);
 
         cpuHistory = m.cpu_history;
         networkHistory = m.network_history;

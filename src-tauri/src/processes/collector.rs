@@ -62,5 +62,8 @@ pub fn collect_processes(
         })
         .collect::<Vec<_>>();
 
+    // Dead PIDs would otherwise keep their meta (icons are base64) forever
+    metadata_cache.retain(|pid, _| alive.contains_key(pid));
+
     processes
 }

@@ -146,13 +146,20 @@ fn set_windows_external(percent: u8) -> bool {
         description: [u16; 128],
     }
 
+    // Callback reports success through LPARAM (pointer to this stack struct)
+    struct ExternalSet {
+        percent: u32,
+        ok: bool,
+    }
+
     unsafe extern "system" fn enum_proc(
         monitor: HMONITOR,
         _: HDC,
         _: *mut RECT,
         data: LPARAM,
     ) -> BOOL {
-        let brightness = data.0 as u32;
+        let state = unsafe { &mut *(data.0 as *mut ExternalSet) };
+        let brightness = state.percent;
         let mut count = 0;
 
         if !unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count) }.as_bool() {
@@ -171,9 +178,9 @@ fn set_windows_external(percent: u8) -> bool {
             .as_bool()
         {
             for m in &monitors {
-                unsafe {
-                    let _ = SetVCPFeature(m.handle, 0x10, brightness);
-                };
+                if unsafe { SetVCPFeature(m.handle, 0x10, brightness) }.as_bool() {
+                    state.ok = true;
+                }
             }
             unsafe {
                 let _ = DestroyPhysicalMonitors(count, monitors.as_mut_ptr());
@@ -183,11 +190,20 @@ fn set_windows_external(percent: u8) -> bool {
         BOOL(1)
     }
 
+    let mut state = ExternalSet {
+        percent: percent as u32,
+        ok: false,
+    };
     unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(enum_proc), LPARAM(percent as isize));
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_proc),
+            LPARAM(&mut state as *mut _ as isize),
+        );
     }
 
-    true
+    state.ok
 }
 
 #[cfg(target_os = "macos")]
