@@ -1,8 +1,10 @@
 <script lang="ts">
+    import { onDestroy, onMount } from "svelte";
     import { invoke } from "@tauri-apps/api/core";
-    import { onMount, onDestroy } from "svelte";
-    import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-    import { Folder, File as FileIcon } from "@lucide/svelte";
+    import { getCurrentWindow } from "@tauri-apps/api/window";
+    import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+    import { Search, Folder, File as FileIcon, X } from "@lucide/svelte";
+    import { fade } from "svelte/transition";
     import WindowAnimation from "$components/WindowAnimation.svelte";
 
     interface LauncherEntry {
@@ -12,26 +14,38 @@
         icon?: string | null;
     }
 
-    let query = "";
-    let entries: LauncherEntry[] | null = null;
-    let entriesRequested = false;
-    let selected = 0;
-    let calc: string | null = null;
-    let calcSeq = 0;
-    let input: HTMLInputElement;
-    let unlisten: () => void;
+    let query = $state("");
+    let entries = $state<LauncherEntry[] | null>(null);
+    let selected = $state(0);
+    let calc = $state<string | null>(null);
+    let input = $state<HTMLInputElement | undefined>();
+    let listEl = $state<HTMLDivElement | undefined>();
+    let searchCardEl = $state<HTMLDivElement | undefined>();
 
-    $: needle = query.trim().toLowerCase();
-    $: results = needle && entries
-        ? entries.filter(
-              (e) =>
-                  e.name.toLowerCase().includes(needle) ||
-                  e.path.toLowerCase().includes(needle),
-          )
-        : [];
+    let entriesRequested = false;
+    let calcSeq = 0;
+    let prevTop: number | null = null;
+    let searchAnim: Animation | null = null;
+    let unlistenOpen: UnlistenFn | undefined;
+    let unlistenFocus: UnlistenFn | undefined;
+
+    let needle = $derived(query.trim().toLowerCase());
+
+    let results = $derived.by(() => {
+        if (!needle || !entries) return [];
+        return entries.filter(
+            (e) =>
+                e.name.toLowerCase().includes(needle) ||
+                e.path.toLowerCase().includes(needle),
+        );
+    });
+
+    async function hideWindow() {
+        await getCurrentWindow().hide();
+    }
 
     // One scan per session (app icons + file walk), retried if it failed.
-    async function ensureEntries() {
+    async function loadEntries() {
         if (entriesRequested) return;
         entriesRequested = true;
         const list = await invoke<LauncherEntry[]>("get_launcher_entries").catch(() => null);
@@ -42,10 +56,9 @@
         }
     }
 
-    async function onQueryInput(e: Event) {
-        const q = (e.target as HTMLInputElement).value.trim();
+    $effect(() => {
+        const q = query.trim();
         selected = 0;
-        ensureEntries();
 
         // Only arithmetic-looking input is worth an IPC round-trip.
         const seq = ++calcSeq;
@@ -53,22 +66,78 @@
             calc = null;
             return;
         }
-        const result = await invoke<string | null>("evaluate_expression", { expr: q });
-        if (seq === calcSeq) calc = result;
+        void invoke<string | null>("evaluate_expression", { expr: q }).then((result) => {
+            if (seq === calcSeq) calc = result;
+        });
+    });
+
+    // FLIP: remember where the search card sat before a layout change…
+    $effect.pre(() => {
+        void needle;
+        void entries;
+        void results;
+        void calc;
+        prevTop = searchCardEl?.getBoundingClientRect().top ?? null;
+    });
+
+    // …then slide it from there to where it landed.
+    $effect(() => {
+        void needle;
+        void entries;
+        void results;
+        void calc;
+        flipSearchCard();
+    });
+
+    function flipSearchCard() {
+        const el = searchCardEl;
+        if (!el || prevTop === null) return;
+        const delta = prevTop - el.getBoundingClientRect().top;
+        if (Math.abs(delta) < 1) return;
+        searchAnim?.cancel();
+        searchAnim = el.animate(
+            [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }],
+            { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
     }
 
-    async function onKeydown(e: KeyboardEvent) {
-        if (e.key === "ArrowDown") {
-            e.preventDefault();
-            if (results.length) selected = Math.min(selected + 1, results.length - 1);
-        } else if (e.key === "ArrowUp") {
-            e.preventDefault();
+    function clearSearch() {
+        query = "";
+        input?.focus();
+    }
+
+    function scrollSelectedIntoView() {
+        if (!listEl) return;
+        const el = listEl.querySelector(`[data-i="${selected}"]`);
+        el?.scrollIntoView({ block: "nearest" });
+    }
+
+    function onKeydown(event: KeyboardEvent) {
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            if (results.length) {
+                selected = Math.min(selected + 1, results.length - 1);
+                scrollSelectedIntoView();
+            }
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault();
             selected = Math.max(selected - 1, 0);
-        } else if (e.key === "Enter") {
+            scrollSelectedIntoView();
+        } else if (event.key === "Enter") {
             const entry = results[selected];
-            if (entry) launch(entry);
-        } else if (e.key === "Escape") {
-            await getCurrentWebviewWindow().hide();
+            if (entry) void launch(entry);
+        } else if (event.key === "Escape") {
+            if (query) query = "";
+            else void hideWindow();
+        } else if (
+            event.key.length === 1 &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            document.activeElement !== input
+        ) {
+            // focus during keydown routes the typed character into the search box
+            input?.focus();
         }
     }
 
@@ -82,87 +151,118 @@
         }
     }
 
-    function onFocus() {
-        input?.focus();
+    function resetPanel() {
+        query = "";
+        calc = null;
     }
 
-    onMount(async () => {
-        unlisten = await getCurrentWebviewWindow().listen("window-opened", () => {
-            query = "";
-            calc = null;
-            input?.focus();
-        });
-        window.addEventListener("focus", onFocus);
+    onMount(() => {
+        void loadEntries();
+
+        (async () => {
+            unlistenOpen = await listen("window-opened", () => {
+                resetPanel();
+                input?.focus();
+            });
+
+            const win = getCurrentWindow();
+            unlistenFocus = await win.onFocusChanged(({ payload: focused }) => {
+                if (focused) input?.focus();
+                else resetPanel();
+            });
+        })();
+
         input?.focus();
+        window.addEventListener("keydown", onKeydown);
     });
 
     onDestroy(() => {
-        unlisten?.();
-        window.removeEventListener("focus", onFocus);
+        unlistenOpen?.();
+        unlistenFocus?.();
+        window.removeEventListener("keydown", onKeydown);
     });
 </script>
 
 <WindowAnimation>
-    <div class="page">
-        <div class="shell">
-            <input
-                class="search-input"
-                type="text"
-                placeholder="Search apps, files and folders — or type math…"
-                aria-label="Search apps, files and folders"
-                bind:value={query}
-                bind:this={input}
-                on:input={onQueryInput}
-                on:keydown={onKeydown}
-            />
+    <div
+        class="page"
+        role="presentation"
+        onclick={(e) => {
+            if (e.target === e.currentTarget) hideWindow();
+        }}
+    >
+        <div class="panel">
+            <div class="search-card" bind:this={searchCardEl}>
+                <Search class="search-icon" size={14} />
+                <input
+                    bind:this={input}
+                    class="search-input"
+                    type="search"
+                    placeholder="Search apps, files, math"
+                    bind:value={query}
+                />
+                {#if query}
+                    <button
+                        class="clear-btn"
+                        type="button"
+                        aria-label="Clear search"
+                        onclick={clearSearch}
+                    >
+                        <X size={13} strokeWidth={2.5} />
+                    </button>
+                {/if}
+            </div>
 
             {#if needle}
-                <section class="results">
-                    {#if calc}
-                        <div class="calc-row">
-                            <span class="calc-expr">{query}</span>
-                            <span class="calc-value">= {calc}</span>
-                        </div>
-                    {/if}
-
-                    {#each results as entry, i}
-                        <button
-                            class="entry-item"
-                            class:selected={i === selected}
-                            type="button"
-                            on:click={() => launch(entry)}
-                            on:mouseenter={() => (selected = i)}
-                        >
-                            {#if entry.kind === "app"}
-                                {#if entry.icon}
-                                    <img
-                                        class="entry-icon"
-                                        src={`data:image/png;base64,${entry.icon}`}
-                                        alt=""
-                                    />
-                                {:else}
-                                    <span class="entry-icon placeholder"></span>
-                                {/if}
-                            {:else if entry.kind === "dir"}
-                                <span class="entry-icon kind"><Folder size={15} /></span>
-                            {:else}
-                                <span class="entry-icon kind"><FileIcon size={15} /></span>
+                <div class="list-card" bind:this={listEl} in:fade={{ duration: 140 }}>
+                    {#if entries === null}
+                        <p class="empty" in:fade={{ duration: 120 }}>Loading…</p>
+                    {:else if calc || results.length > 0}
+                        <div class="list">
+                            {#if calc}
+                                <div class="calc-card" in:fade={{ duration: 120 }}>
+                                    <span class="calc-expr">{query.trim()}</span>
+                                    <span class="calc-value">= {calc}</span>
+                                </div>
                             {/if}
-                            <span class="entry-info">
-                                <span class="entry-name">{entry.name}</span>
-                                <span class="entry-path">{entry.path}</span>
-                            </span>
-                        </button>
-                    {/each}
 
-                    {#if entries !== null && results.length === 0 && calc === null}
-                        <div class="state-msg">No results</div>
+                            {#each results as entry, i}
+                                <button
+                                    class="entry-card"
+                                    class:selected={i === selected}
+                                    data-i={i}
+                                    type="button"
+                                    in:fade={{ duration: 120 }}
+                                    onclick={() => launch(entry)}
+                                    onmouseenter={() => (selected = i)}
+                                >
+                                    {#if entry.kind === "app"}
+                                        {#if entry.icon}
+                                            <img
+                                                class="entry-icon"
+                                                src={`data:image/png;base64,${entry.icon}`}
+                                                alt=""
+                                            />
+                                        {:else}
+                                            <span class="entry-icon placeholder"></span>
+                                        {/if}
+                                    {:else if entry.kind === "dir"}
+                                        <span class="entry-icon kind"><Folder size={15} /></span>
+                                    {:else}
+                                        <span class="entry-icon kind"><FileIcon size={15} /></span>
+                                    {/if}
+                                    <span class="entry-info">
+                                        <span class="entry-name">{entry.name}</span>
+                                        <span class="entry-path">{entry.path}</span>
+                                    </span>
+                                </button>
+                            {/each}
+                        </div>
+                    {:else if !calc && results.length === 0}
+                        <p class="empty" in:fade={{ duration: 120 }}>
+                            No results for "{query.trim()}"
+                        </p>
                     {/if}
-                </section>
-            {:else}
-                <div class="hint">
-                    Type to search apps, files and folders.<br />
-                    Arithmetic like <span class="mono">(2+3)*4</span> shows a result.
                 </div>
             {/if}
         </div>
@@ -171,95 +271,123 @@
 
 <style>
     .page {
-        display: flex;
-        flex-direction: column;
         height: 100vh;
-        padding: 20px;
+        padding: 10px;
+        box-sizing: border-box;
         background: transparent;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
     }
 
-    .shell {
-        flex: 1;
-        min-height: 0;
+    .panel {
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        padding: 16px;
+        gap: 8px;
+        width: 100%;
+        max-height: 100%;
+    }
+
+    .search-card {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        height: 42px;
+        flex-shrink: 0;
         background: var(--color-main-bg);
         backdrop-filter: blur(var(--blur-glass));
         border: 2px solid var(--color-border-subtle);
         border-radius: var(--radius-md);
-        color: white;
+        color: var(--color-text-tertiary);
     }
 
     .search-input {
-        width: 100%;
-        flex-shrink: 0;
-        padding: 11px 14px;
-        border: 1px solid var(--color-border-medium);
-        border-radius: var(--radius-sm);
-        background: var(--color-button-bg);
-        color: var(--color-text-primary);
-        font-size: 14px;
+        flex: 1;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--color-text-secondary);
+        font-size: 12.5px;
         font-family: inherit;
-        transition: border-color var(--transition-fast);
     }
 
     .search-input::placeholder {
         color: var(--color-text-dim);
     }
 
-    .search-input:focus {
-        outline: none;
-        border-color: var(--color-accent-border);
+    .search-input::-webkit-search-cancel-button {
+        -webkit-appearance: none;
+        appearance: none;
     }
 
-    .hint {
-        flex: 1;
+    .clear-btn {
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        text-align: center;
-        font-size: 12.5px;
-        line-height: 1.6;
+        flex-shrink: 0;
+        padding: 2px;
+        border: none;
+        background: transparent;
         color: var(--color-text-dim);
+        cursor: pointer;
+        transition: color var(--transition-fast);
     }
 
-    .mono {
-        font-family: ui-monospace, monospace;
+    .clear-btn:hover {
         color: var(--color-text-secondary);
     }
 
-    .results {
-        flex: 1;
-        min-height: 0;
+    .list-card {
         display: flex;
         flex-direction: column;
-        gap: 2px;
-        margin: 0 -6px;
+        min-height: 0;
         overflow-y: auto;
+        padding: 4px 0 6px 0;
+        overscroll-behavior: contain;
         scrollbar-width: none;
+        -ms-overflow-style: none;
     }
 
-    .results::-webkit-scrollbar {
+    .list-card::-webkit-scrollbar {
         display: none;
+        width: 0;
+        height: 0;
     }
 
-    .calc-row {
+    .list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .empty {
+        text-align: center;
+        background: var(--color-main-bg);
+        color: var(--color-text-dim);
+        font-size: 12px;
+        padding: 28px 12px;
+        border: 2px solid var(--color-border-subtle);
+        border-radius: var(--radius-md);
+    }
+
+    .calc-card {
         display: flex;
         align-items: baseline;
         gap: 10px;
-        flex-shrink: 0;
-        padding: 10px 12px;
-        border: 1px solid var(--color-border-subtle);
-        border-radius: var(--radius-sm);
-        background: var(--color-button-bg);
+        padding: 10px 14px;
+        border: 2px solid transparent;
+        border-radius: var(--radius-md);
+        background: var(--color-main-bg);
+        backdrop-filter: blur(var(--blur-glass));
+        transition:
+            border-color var(--transition-fast),
+            background var(--transition-fast);
     }
 
     .calc-expr {
-        font-size: 13px;
+        font-size: 12.5px;
         color: var(--color-text-dim);
         white-space: nowrap;
         overflow: hidden;
@@ -268,30 +396,37 @@
 
     .calc-value {
         margin-left: auto;
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 600;
         color: var(--color-text-primary);
         white-space: nowrap;
     }
 
-    .entry-item {
+    .entry-card {
         display: flex;
         align-items: center;
         gap: 11px;
         width: 100%;
-        flex-shrink: 0;
         padding: 8px 12px;
-        border: none;
-        border-radius: var(--radius-sm);
-        background: transparent;
+        border: 2px solid transparent;
+        border-radius: var(--radius-md);
+        background: var(--color-main-bg);
+        backdrop-filter: blur(var(--blur-glass));
+        color: inherit;
+        font: inherit;
         text-align: left;
         cursor: pointer;
-        transition: background var(--transition-fast);
+        transition:
+            border-color var(--transition-fast),
+            background var(--transition-fast);
     }
 
-    .entry-item:hover,
-    .entry-item.selected {
+    .entry-card:hover {
         background: var(--color-button-bg-hover);
+    }
+
+    .entry-card.selected {
+        border-color: var(--color-accent);
     }
 
     .entry-icon {
@@ -338,12 +473,5 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    .state-msg {
-        padding: 16px 12px;
-        text-align: center;
-        font-size: 12.5px;
-        color: var(--color-text-dim);
     }
 </style>
