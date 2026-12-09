@@ -39,6 +39,10 @@ impl Default for Preferences {
                     action: ShortcutAction::OpenMenubarPopover,
                     keys: "Alt + Shift + P".to_string(),
                 },
+                Shortcut {
+                    action: ShortcutAction::OpenLauncher,
+                    keys: "Alt + Shift + Space".to_string(),
+                },
             ],
         }
     }
@@ -223,6 +227,7 @@ pub enum ShortcutAction {
 
     OpenMonitor,
     OpenMenubarPopover,
+    OpenLauncher,
 }
 
 impl FromSql for ShortcutAction {
@@ -234,6 +239,7 @@ impl FromSql for ShortcutAction {
 
             "open_monitor" => Ok(Self::OpenMonitor),
             "open_menubar_popover" => Ok(Self::OpenMenubarPopover),
+            "open_launcher" => Ok(Self::OpenLauncher),
 
             _ => Err(FromSqlError::Other(
                 format!("Unknown shortcut action: {}", value.as_str()?).into(),
@@ -251,6 +257,7 @@ impl ToSql for ShortcutAction {
 
             Self::OpenMonitor => "open_monitor".into(),
             Self::OpenMenubarPopover => "open_menubar_popover".into(),
+            Self::OpenLauncher => "open_launcher".into(),
         })
     }
 }

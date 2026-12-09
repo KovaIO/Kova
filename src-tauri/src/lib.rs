@@ -1,8 +1,10 @@
 mod app_state;
 mod apps;
+mod calc;
 mod clipboard;
 mod commands;
 mod disk;
+mod launcher;
 mod metrics;
 mod migration;
 mod preferences;
@@ -28,15 +30,15 @@ use tauri_plugin_positioner::{Position, WindowExt};
 use commands::{
     apply_workspace, clear_clipboard_history, complete_onboarding,
     copy_clipboard_item, delete_all_disk_items, delete_clipboard_item, delete_disk_items,
-    delete_workspace_profile, exit_app, force_quit_process_cmd, get_apps, get_brightness,
-    get_clipboard_history, get_current_metrics, get_disk_item_detail, get_disk_scan_preview,
-    get_disk_scan_result, get_disk_volume_info, get_preferences, get_process_history, get_snapshot,
-    get_workspace_profiles, open_clipboard_url, open_monitor,
-    open_preferences, open_process, paste_clipboard_item, paste_plain_clipboard_item,
-    pin_clipboard_item, preview_clipboard_item, quit_process_cmd, reveal_clipboard_item,
-    save_monitor_dim, save_workspace_profile, set_menu_bar_visible, start_disk_scan,
-    update_appearance_preferences, update_clipboard_preferences, update_general_preferences,
-    update_shortcuts,
+    delete_workspace_profile, evaluate_expression, exit_app, force_quit_process_cmd, get_apps,
+    get_brightness, get_clipboard_history, get_current_metrics, get_disk_item_detail,
+    get_disk_scan_preview, get_disk_scan_result, get_disk_volume_info, get_preferences,
+    get_process_history, get_snapshot, get_workspace_profiles, launch_app, open_clipboard_url,
+    open_monitor, open_preferences, open_process, paste_clipboard_item,
+    paste_plain_clipboard_item, pin_clipboard_item, preview_clipboard_item, quit_process_cmd,
+    reveal_clipboard_item, save_monitor_dim, save_workspace_profile, set_menu_bar_visible,
+    start_disk_scan, update_appearance_preferences, update_clipboard_preferences,
+    update_general_preferences, update_shortcuts, get_launcher_entries,
 };
 
 use clipboard::start_clipboard_watcher;
@@ -136,7 +138,10 @@ pub fn run() {
             set_menu_bar_visible,
             get_update,
             dismiss_update,
-            install_update
+            install_update,
+            launch_app,
+            evaluate_expression,
+            get_launcher_entries
         ])
         .setup(|app| {
             let app_state = initialize_app_state(app)?;
@@ -272,6 +277,9 @@ pub fn run() {
             }
             if let Some(clippy) = app.get_webview_window("profiles") {
                 windows::attach_focus_hide(clippy);
+            }
+            if let Some(launcher) = app.get_webview_window("launcher") {
+                windows::attach_focus_hide(launcher);
             }
 
             let onboarding_done = app

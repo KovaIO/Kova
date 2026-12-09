@@ -29,6 +29,11 @@ export const SHORTCUT_CATALOG: ShortcutCatalogEntry[] = [
     label: "Open menubar popover",
     section: "Windows",
   },
+  {
+    action: "open_launcher",
+    label: "Open launcher",
+    section: "Windows",
+  },
 ];
 
 export const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);

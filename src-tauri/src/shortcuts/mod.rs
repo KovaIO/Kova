@@ -105,6 +105,9 @@ pub fn handle_action(app: &tauri::AppHandle, action: &ShortcutAction) {
             apply_window_density(app, "monitor");
             toggle_window(app, "monitor");
         }
+        ShortcutAction::OpenLauncher => {
+            toggle_window(app, "launcher");
+        }
         ShortcutAction::OpenMenubarPopover => {
             let Some(window) = app.get_webview_window("home") else {
                 return;
