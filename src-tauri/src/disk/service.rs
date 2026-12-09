@@ -24,17 +24,13 @@ use crate::metrics::disk::{find_disk_index, primary_disk_metrics};
 pub struct DiskService {
     storage: Mutex<DiskStorage>,
     scanning: Mutex<bool>,
-    allowed_roots: Mutex<Vec<String>>,
 }
 
 impl DiskService {
     pub fn new(storage: DiskStorage) -> Self {
-        let roots = scan_targets().into_iter().map(|t| t.path).collect();
-
         Self {
             storage: Mutex::new(storage),
             scanning: Mutex::new(false),
-            allowed_roots: Mutex::new(roots),
         }
     }
 
@@ -129,11 +125,15 @@ impl DiskService {
             .get_scan_result()
             .ok_or_else(|| "No scan results available".to_string())?;
 
-        let allowed = self
-            .allowed_roots
-            .lock()
-            .map_err(|e| e.to_string())?
-            .clone();
+        // Fresh targets: roots frozen at startup miss targets created later
+        let allowed: Vec<String> = scan_targets()
+            .into_iter()
+            .map(|t| match t.kind {
+                // A glob path can't canonicalize; validate its parent dir instead
+                ScanTargetKind::Pattern { parent, .. } => parent,
+                _ => t.path,
+            })
+            .collect();
 
         let mut freed = 0u64;
         let mut deleted_ids = Vec::new();
@@ -173,11 +173,16 @@ impl DiskService {
             }
 
             // Check path is within allowed roots
-            if !is_path_deletable(Path::new(&item.path), &allowed) {
+            let kind = item.scan_target_kind();
+            let check = match &kind {
+                ScanTargetKind::Pattern { parent, .. } => Path::new(parent),
+                _ => Path::new(&item.path),
+            };
+            if !is_path_deletable(check, &allowed) {
                 continue;
             }
 
-            match delete_path_by_kind(&item.path, &item.scan_target_kind()) {
+            match delete_path_by_kind(&item.path, &kind) {
                 Ok(()) => {
                     freed += item.size_bytes;
                     deleted_ids.push(id.clone());
@@ -223,11 +228,13 @@ impl DiskService {
         let service = Arc::clone(self);
         let result = tauri::async_runtime::spawn_blocking(move || service.scan_blocking(&app))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
 
-        {
-            let mut scanning = self.scanning.lock().map_err(|e| e.to_string())?;
-            *scanning = false;
+        // Clear the flag even if the task panicked, or scanning sticks forever
+        match self.scanning.lock() {
+            Ok(mut scanning) => *scanning = false,
+            Err(poisoned) => *poisoned.into_inner() = false,
         }
 
         result
@@ -391,6 +398,13 @@ fn delete_path(path: &Path) -> Result<(), String> {
     // Fallback: delete files one by one, skip locked ones
     delete_dir_contents(path)?;
 
+    // Leftovers mean locked files: fail so the item isn't counted as freed
+    if let Ok(mut entries) = std::fs::read_dir(path) {
+        if entries.next().is_some() {
+            return Err("some files are locked or in use".into());
+        }
+    }
+
     // Try removing the now-empty directory
     let _ = std::fs::remove_dir(path);
     Ok(())
@@ -436,31 +450,57 @@ fn delete_path_by_kind(path_str: &str, kind: &ScanTargetKind) -> Result<(), Stri
 /// After files are deleted, tries to remove empty subdirectories.
 fn delete_dir_contents(dir: &Path) -> Result<(), String> {
     let mut stack = vec![dir.to_path_buf()];
+    let mut visited = Vec::new();
 
     while let Some(current) = stack.pop() {
+        visited.push(current.clone());
         let Ok(entries) = std::fs::read_dir(&current) else {
             continue;
         };
 
-        let mut subdirs = Vec::new();
-
         for entry in entries.flatten() {
-            let entry_path = entry.path();
-            if entry_path.is_dir() {
-                subdirs.push(entry_path);
+            // Never follow links: a junction inside Temp can point anywhere
+            if is_link(&entry) {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
             } else {
                 // Try to delete file, skip if locked
-                let _ = std::fs::remove_file(&entry_path);
+                let _ = std::fs::remove_file(entry.path());
             }
-        }
-
-        // Process subdirectories depth-first
-        for sub in subdirs {
-            stack.push(sub);
         }
     }
 
+    // Children are always visited after their parents, so reverse is deepest-first
+    for d in visited.iter().rev() {
+        let _ = std::fs::remove_dir(d);
+    }
+
     Ok(())
+}
+
+/// True for symlinks and, on Windows, any reparse point (junctions, mount points).
+fn is_link(entry: &std::fs::DirEntry) -> bool {
+    if entry.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also covers junctions, which is_symlink misses
+        entry
+            .metadata()
+            .map(|m| m.file_attributes() & 0x400 != 0)
+            .unwrap_or(true)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn volume_label() -> String {
@@ -496,4 +536,84 @@ fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delete_dir_contents, is_path_deletable};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn delete_dir_contents_does_not_follow_junctions() {
+        let base = std::env::temp_dir().join(format!("kova_jtest_{}", std::process::id()));
+        let root = base.join("root");
+        let payload = root.join("payload");
+        let external = base.join("external");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(payload.join("file.txt"), "x").unwrap();
+        std::fs::write(external.join("secret.txt"), "keep").unwrap();
+
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(payload.join("link"))
+            .arg(&external)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+
+        delete_dir_contents(&root).unwrap();
+
+        // junction target untouched, regular file removed
+        assert!(external.join("secret.txt").exists());
+        assert!(!payload.join("file.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Unix twin of the junction test: a directory symlink must be removed as a
+    /// link, never followed into its target (same data-loss risk on macOS/Linux).
+    #[cfg(unix)]
+    #[test]
+    fn delete_dir_contents_does_not_follow_symlinks() {
+        let base = std::env::temp_dir().join(format!("kova_symtest_{}", std::process::id()));
+        let root = base.join("root");
+        let payload = root.join("payload");
+        let external = base.join("external");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(payload.join("file.txt"), "x").unwrap();
+        std::fs::write(external.join("secret.txt"), "keep").unwrap();
+
+        std::os::unix::fs::symlink(&external, payload.join("link")).unwrap();
+
+        delete_dir_contents(&root).unwrap();
+
+        // symlink target untouched, regular file removed
+        assert!(external.join("secret.txt").exists());
+        assert!(!payload.join("file.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_path_deletable_only_allows_canonical_paths_under_roots() {
+        let base = std::env::temp_dir().join(format!("kova_roots_{}", std::process::id()));
+        let root = base.join("allowed");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // sibling whose name starts with the root's name: prefix trick must fail
+        std::fs::create_dir_all(base.join("allowed_evil")).unwrap();
+
+        let roots = vec![root.to_string_lossy().to_string()];
+
+        assert!(is_path_deletable(&root, &roots)); // root itself is a deletable target
+        assert!(is_path_deletable(&root.join("sub"), &roots));
+        assert!(!is_path_deletable(&base.join("allowed_evil"), &roots));
+        assert!(!is_path_deletable(&base, &roots)); // parent of root
+        // `..` must resolve before the prefix check
+        assert!(!is_path_deletable(&root.join("..").join("allowed_evil"), &roots));
+        assert!(!is_path_deletable(&root.join("missing"), &roots)); // nonexistent
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

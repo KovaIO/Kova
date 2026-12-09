@@ -14,7 +14,10 @@ export function normalizePreferences(prefs: Preferences): Preferences {
   };
 }
 
+let setSeq = 0;
+
 export async function setPreferences(prefs: Preferences) {
+  const seq = ++setSeq;
   const normalized = normalizePreferences(prefs);
 
   try {
@@ -23,6 +26,9 @@ export async function setPreferences(prefs: Preferences) {
   } catch {
     // keep DB value if brightness read fails
   }
+
+  // A newer load superseded this one while we awaited brightness
+  if (seq !== setSeq) return;
 
   applyAccentColor(normalized.appearance.accent_color);
 

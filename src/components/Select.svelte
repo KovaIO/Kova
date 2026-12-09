@@ -26,19 +26,24 @@
 
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
-            open = false;
+            if (open) {
+                e.preventDefault();
+                open = false;
+            }
         } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             open = !open;
         } else if (e.key === "ArrowDown" && open) {
             e.preventDefault();
             const enabled = options.filter((o) => !o.disabled);
+            if (enabled.length === 0) return;
             const idx = enabled.findIndex((o) => o.value === value);
             const next = enabled[(idx + 1) % enabled.length];
             select(next);
         } else if (e.key === "ArrowUp" && open) {
             e.preventDefault();
             const enabled = options.filter((o) => !o.disabled);
+            if (enabled.length === 0) return;
             const idx = enabled.findIndex((o) => o.value === value);
             const prev = enabled[(idx - 1 + enabled.length) % enabled.length];
             select(prev);

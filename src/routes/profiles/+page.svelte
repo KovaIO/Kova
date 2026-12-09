@@ -62,6 +62,7 @@
             apply(selected);
             return;
         }
+        if (profiles.length === 0) return;
         if (e.key === "ArrowRight" || e.key === "ArrowDown") {
             const idx = profiles.findIndex((p) => p.id === selected);
             selected = profiles[(idx + 1) % profiles.length].id;

@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -235,7 +236,45 @@ fn process_clipboard(
         }
     }
 
+    if let Some(paths) = read_file_drop() {
+        try_capture_files(app, state, paths, &source, prefs)?;
+    }
+
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn read_file_drop() -> Option<Vec<String>> {
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+    const CF_HDROP: u32 = 15;
+
+    unsafe {
+        OpenClipboard(None).ok()?;
+
+        let files = GetClipboardData(CF_HDROP).ok().map(|handle| {
+            let hdrop = HDROP(handle.0);
+            let count = DragQueryFileW(hdrop, u32::MAX, None);
+            (0..count)
+                .filter_map(|i| {
+                    let needed = DragQueryFileW(hdrop, i, None);
+                    if needed == 0 {
+                        return None;
+                    }
+                    let mut buf = vec![0u16; needed as usize + 1];
+                    let len = DragQueryFileW(hdrop, i, Some(&mut buf));
+                    if len == 0 {
+                        return None;
+                    }
+                    Some(String::from_utf16_lossy(&buf[..len as usize]))
+                })
+                .collect::<Vec<_>>()
+        });
+
+        let _ = CloseClipboard();
+        files.filter(|v| !v.is_empty())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -321,6 +360,11 @@ fn try_capture_text(
         }
     }
 
+    // shortcut: 1 MB cap, raise if users report missing large copies
+    if text.len() > 1_000_000 {
+        return Ok(false);
+    }
+
     if prefs.clipboard.ignore_passwords && looks_like_password(&text) {
         return Ok(false);
     }
@@ -350,6 +394,64 @@ fn try_capture_text(
         .trim_to_limit(prefs.clipboard.history_limit)?;
     cleanup_image_files(&removed);
     remember_text(text);
+    emit_updated(app);
+    Ok(true)
+}
+
+// Trailing separator marks a folder so the UI can show a folder icon.
+fn mark_folders(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .map(|p| {
+            if Path::new(&p).is_dir() && !p.ends_with('\\') && !p.ends_with('/') {
+                format!("{p}\\")
+            } else {
+                p
+            }
+        })
+        .collect()
+}
+
+fn try_capture_files(
+    app: &AppHandle,
+    state: &AppState,
+    paths: Vec<String>,
+    source: &Option<SourceApp>,
+    prefs: &crate::preferences::models::Preferences,
+) -> Result<bool, String> {
+    let json = serde_json::to_string(&mark_folders(paths)).map_err(|e| e.to_string())?;
+    {
+        let g = LAST_CAPTURE.lock().map_err(|e| e.to_string())?;
+        if g.text.as_ref() == Some(&json) {
+            return Ok(false);
+        }
+    }
+
+    if state
+        .clipboard
+        .latest_matches(ClipboardContentType::Files, Some(&json), None)?
+    {
+        return Ok(false);
+    }
+
+    let created_at = chrono_timestamp();
+    state.clipboard.insert_item(
+        ClipboardContentType::Files,
+        Some(&json),
+        None,
+        source.as_ref().map(|s| s.name.as_str()),
+        source
+            .as_ref()
+            .map(|s| s.path.as_str())
+            .filter(|p| !p.is_empty()),
+        created_at,
+        None,
+    )?;
+    let removed = state
+        .clipboard
+        .trim_to_limit(prefs.clipboard.history_limit)?;
+    cleanup_image_files(&removed);
+    remember_text(json);
     emit_updated(app);
     Ok(true)
 }
@@ -522,4 +624,27 @@ pub fn delete_item_files(state: &AppState, id: i64) -> Result<(), String> {
         cleanup_image_files(&[path]);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mark_folders;
+
+    #[test]
+    fn marks_directories_with_trailing_separator() {
+        let dir = std::env::temp_dir().join("kova_mark_folders_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+
+        let out = mark_folders(vec![
+            dir.to_string_lossy().to_string(),
+            file.to_string_lossy().to_string(),
+        ]);
+
+        assert!(out[0].ends_with('\\'), "folder should end with separator");
+        assert!(!out[1].ends_with('\\'), "file should not");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

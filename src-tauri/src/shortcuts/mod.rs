@@ -42,9 +42,14 @@ pub fn load_shortcuts(
         let mut map = HashMap::new();
 
         for shortcut in shortcuts {
-            let tauri_shortcut = parse_shortcut(&shortcut.keys).ok_or("invalid shortcut")?;
+            let Some(tauri_shortcut) = parse_shortcut(&shortcut.keys) else {
+                eprintln!("skipping invalid shortcut: {}", shortcut.keys);
+                continue;
+            };
             map.insert(tauri_shortcut.clone(), shortcut.action.clone());
-            app.global_shortcut().register(tauri_shortcut)?;
+            if let Err(e) = app.global_shortcut().register(tauri_shortcut) {
+                eprintln!("failed to register shortcut {}: {e}", shortcut.keys);
+            }
         }
 
         Ok(Mutex::new(map))
@@ -100,8 +105,13 @@ pub fn handle_action(app: &tauri::AppHandle, action: &ShortcutAction) {
             apply_window_density(app, "monitor");
             toggle_window(app, "monitor");
         }
+        ShortcutAction::OpenLauncher => {
+            toggle_window(app, "launcher");
+        }
         ShortcutAction::OpenMenubarPopover => {
-            let window = app.get_webview_window("home").unwrap();
+            let Some(window) = app.get_webview_window("home") else {
+                return;
+            };
             let is_open = app.state::<IsOpen>();
             if is_open.0.load(Ordering::Relaxed) {
                 hide_window(&window);
@@ -143,11 +153,14 @@ pub fn reload_shortcuts(
     guard.clear();
 
     for shortcut in shortcuts {
-        let tauri_shortcut = parse_shortcut(&shortcut.keys)
-            .ok_or_else(|| format!("invalid shortcut: {}", shortcut.keys))?;
-        app.global_shortcut()
-            .register(tauri_shortcut.clone())
-            .map_err(|e| e.to_string())?;
+        let Some(tauri_shortcut) = parse_shortcut(&shortcut.keys) else {
+            eprintln!("skipping invalid shortcut: {}", shortcut.keys);
+            continue;
+        };
+        if let Err(e) = app.global_shortcut().register(tauri_shortcut.clone()) {
+            eprintln!("failed to register shortcut {}: {e}", shortcut.keys);
+            continue;
+        }
         guard.insert(tauri_shortcut, shortcut.action.clone());
     }
 

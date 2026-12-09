@@ -14,6 +14,7 @@ pub struct ClipboardStorage {
 impl ClipboardStorage {
     pub fn new(db_path: PathBuf) -> Result<Self> {
         let conn = Connection::open(db_path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { conn })
     }
 
@@ -21,10 +22,10 @@ impl ClipboardStorage {
         if let Some(term) = search.filter(|s| !s.trim().is_empty()) {
             let pattern = format!("%{}%", term.trim());
             let mut stmt = self.conn.prepare(
-                "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at
+                "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at, pinned
                  FROM clipboard_history
                  WHERE text_content LIKE ?1 OR source_app LIKE ?1
-                 ORDER BY created_at DESC, id DESC
+                 ORDER BY pinned DESC, created_at DESC, id DESC
                  LIMIT ?2",
             )?;
             let rows = stmt.query_map(params![pattern, limit], map_row)?;
@@ -32,9 +33,9 @@ impl ClipboardStorage {
         }
 
         let mut stmt = self.conn.prepare(
-            "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at
+            "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at, pinned
              FROM clipboard_history
-             ORDER BY created_at DESC, id DESC
+             ORDER BY pinned DESC, created_at DESC, id DESC
              LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit], map_row)?;
@@ -43,7 +44,7 @@ impl ClipboardStorage {
 
     pub fn get_item(&self, id: i64) -> Result<Option<ClipboardItem>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at
+            "SELECT id, content_type, text_content, image_path, source_app, source_app_path, created_at, pinned
              FROM clipboard_history
              WHERE id = ?1",
         )?;
@@ -85,6 +86,14 @@ impl ClipboardStorage {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE clipboard_history SET pinned = ?2 WHERE id = ?1",
+            params![id, pinned as i32],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_item(&self, id: i64) -> Result<Option<String>> {
         let image_path: Option<String> = self
             .conn
@@ -120,11 +129,12 @@ impl ClipboardStorage {
             return Ok(vec![]);
         }
 
-        let count: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
-                    row.get(0)
-                })?;
+        // Pinned rows never count and are never deleted.
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_history WHERE pinned = 0",
+            [],
+            |row| row.get(0),
+        )?;
 
         if count <= max_items as i64 {
             return Ok(vec![]);
@@ -134,6 +144,7 @@ impl ClipboardStorage {
             "SELECT image_path FROM clipboard_history
              WHERE id IN (
                  SELECT id FROM clipboard_history
+                 WHERE pinned = 0
                  ORDER BY created_at ASC, id ASC
                  LIMIT ?1
              )
@@ -150,6 +161,7 @@ impl ClipboardStorage {
             "DELETE FROM clipboard_history
              WHERE id IN (
                  SELECT id FROM clipboard_history
+                 WHERE pinned = 0
                  ORDER BY created_at ASC, id ASC
                  LIMIT ?1
              )",
@@ -189,7 +201,9 @@ impl ClipboardStorage {
         }
 
         Ok(match content_type {
-            ClipboardContentType::Text => latest_text.as_deref() == text_content,
+            ClipboardContentType::Text | ClipboardContentType::Files => {
+                latest_text.as_deref() == text_content
+            }
             ClipboardContentType::Image => {
                 image_hash.is_some() && latest_hash.as_deref() == image_hash
             }
@@ -210,6 +224,7 @@ impl ClipboardContentType {
         match self {
             Self::Text => "text",
             Self::Image => "image",
+            Self::Files => "files",
         }
     }
 
@@ -217,6 +232,7 @@ impl ClipboardContentType {
         match value {
             "text" => Some(Self::Text),
             "image" => Some(Self::Image),
+            "files" => Some(Self::Files),
             _ => None,
         }
     }
@@ -237,6 +253,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> Result<ClipboardItem> {
     let source_app: Option<String> = row.get(4)?;
     let source_app_path: Option<String> = row.get(5)?;
     let created_at: i64 = row.get(6)?;
+    let pinned: i64 = row.get(7)?;
 
     let source_app_icon = source_app
         .as_deref()
@@ -264,6 +281,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> Result<ClipboardItem> {
         image_size,
         image_filename,
         created_at,
+        pinned: pinned != 0,
     })
 }
 
@@ -303,7 +321,8 @@ mod tests {
                 source_app TEXT,
                 source_app_path TEXT,
                 created_at INTEGER NOT NULL,
-                content_hash TEXT
+                content_hash TEXT,
+                pinned INTEGER NOT NULL DEFAULT 0
             );",
         )
         .unwrap();
@@ -352,5 +371,35 @@ mod tests {
         assert!(s
             .latest_matches(ClipboardContentType::Text, Some("hello"), None)
             .unwrap());
+    }
+
+    #[test]
+    fn trim_keeps_pinned_items() {
+        let s = mem_storage();
+        for i in 100i64..104 {
+            s.insert_item(
+                ClipboardContentType::Text,
+                Some(&format!("t{i}")),
+                None,
+                None,
+                None,
+                i,
+                None,
+            )
+            .unwrap();
+        }
+        s.set_pinned(1, true).unwrap(); // oldest row (id 1) is pinned
+
+        let removed = s.trim_to_limit(2).unwrap();
+        assert!(removed.is_empty()); // text items have no image files
+
+        let remaining: Vec<String> = s
+            .list_history(10, None)
+            .unwrap()
+            .iter()
+            .map(|i| i.text_content.clone().unwrap_or_default())
+            .collect();
+        // pinned oldest first, then the two newest unpinned
+        assert_eq!(remaining, vec!["t100", "t103", "t102"]);
     }
 }

@@ -76,12 +76,10 @@ fn find_all_windows_windows(app: &WorkspaceApp) -> Vec<MatchedWindow> {
             .map(|p| p.ends_with(r"windows\explorer.exe"))
             .unwrap_or(false);
 
-    let app_name_lower = app.name.to_lowercase();
-
     struct SearchData {
         target_exe: Option<String>,
         target_is_explorer: bool,
-        app_name_lower: String,
+        app_name: String,
         results: Vec<MatchedWindow>,
     }
 
@@ -126,30 +124,46 @@ fn find_all_windows_windows(app: &WorkspaceApp) -> Vec<MatchedWindow> {
                 return true.into();
             }
 
-            if let Some(exe) = process_exe(pid) {
-                let exe_lower = exe.to_lowercase();
+            match process_exe(pid) {
+                Some(exe) => {
+                    let exe_lower = exe.to_lowercase();
 
-                if exe_lower == *target {
-                    data.results.push(MatchedWindow {
-                        handle: hwnd.0 as usize,
-                        title,
-                    });
-                    return true.into();
-                }
-
-                if let Some(parent_exe) = parent_process_exe(pid) {
-                    if parent_exe.to_lowercase() == *target {
+                    if exe_lower == *target {
                         data.results.push(MatchedWindow {
                             handle: hwnd.0 as usize,
                             title,
                         });
                         return true.into();
                     }
+
+                    if let Some(parent_exe) = parent_process_exe(pid) {
+                        if parent_exe.to_lowercase() == *target {
+                            data.results.push(MatchedWindow {
+                                handle: hwnd.0 as usize,
+                                title,
+                            });
+                            return true.into();
+                        }
+                    }
+
+                    // Exe known and different: never fall back to title
+                    return true.into();
+                }
+                None => {
+                    // Exe unreadable (elevated process): exact title is the only signal
+                    if title.eq_ignore_ascii_case(&data.app_name) {
+                        data.results.push(MatchedWindow {
+                            handle: hwnd.0 as usize,
+                            title,
+                        });
+                    }
+                    return true.into();
                 }
             }
         }
 
-        if title.to_lowercase().contains(&data.app_name_lower) {
+        // No exe matcher (UWP/.app): exact title only — contains() grabbed wrong windows
+        if title.eq_ignore_ascii_case(&data.app_name) {
             data.results.push(MatchedWindow {
                 handle: hwnd.0 as usize,
                 title,
@@ -162,7 +176,7 @@ fn find_all_windows_windows(app: &WorkspaceApp) -> Vec<MatchedWindow> {
     let mut data = SearchData {
         target_exe,
         target_is_explorer,
-        app_name_lower,
+        app_name: app.name.clone(),
         results: Vec::new(),
     };
 

@@ -49,8 +49,12 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             source_app TEXT,
             source_app_path TEXT,
             created_at INTEGER NOT NULL,
-            content_hash TEXT
+            content_hash TEXT,
+            pinned INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE INDEX IF NOT EXISTS idx_clipboard_created
+            ON clipboard_history(created_at, id);
 
         CREATE TABLE IF NOT EXISTS workspace_profiles (
             id TEXT PRIMARY KEY,

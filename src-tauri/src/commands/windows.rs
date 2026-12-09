@@ -49,21 +49,6 @@ pub fn complete_onboarding(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn check_accessibility() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn AXIsProcessTrusted() -> bool;
-        }
-        unsafe { AXIsProcessTrusted() }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        true
-    }
-}
-
-#[tauri::command]
 pub fn set_menu_bar_visible(_app: AppHandle, visible: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {

@@ -7,31 +7,25 @@ use crate::{
 pub fn get_process_history(
     pid: u32,
     history: tauri::State<SharedHistory>,
-) -> (Vec<f32>, Vec<u64>, Vec<u64>) {
+) -> (Vec<f32>, Vec<u64>, Vec<u64>, Vec<usize>) {
     let h = history.lock().unwrap();
 
-    let cpu: Vec<f32> = h
-        .process_history
-        .iter()
-        .filter_map(|snap| snap.processes.iter().find(|p| p.pid == pid))
-        .map(|p| p.cpu_percent)
-        .collect();
+    // Global indices: bar clicks must map to get_snapshot's deque positions
+    let mut cpu = Vec::new();
+    let mut ram = Vec::new();
+    let mut net = Vec::new();
+    let mut indices = Vec::new();
 
-    let ram: Vec<u64> = h
-        .process_history
-        .iter()
-        .filter_map(|snap| snap.processes.iter().find(|p| p.pid == pid))
-        .map(|p| p.ram_bytes)
-        .collect();
+    for (i, snap) in h.process_history.iter().enumerate() {
+        if let Some(p) = snap.processes.iter().find(|p| p.pid == pid) {
+            cpu.push(p.cpu_percent);
+            ram.push(p.ram_bytes);
+            net.push(p.net_bps);
+            indices.push(i);
+        }
+    }
 
-    let net: Vec<u64> = h
-        .process_history
-        .iter()
-        .filter_map(|snap| snap.processes.iter().find(|p| p.pid == pid))
-        .map(|p| p.net_bps)
-        .collect();
-
-    (cpu, ram, net)
+    (cpu, ram, net, indices)
 }
 
 #[tauri::command]

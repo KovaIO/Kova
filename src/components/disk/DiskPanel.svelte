@@ -57,6 +57,7 @@
     let confirmDeleteAll = $state(false);
     let confirmDeleteId: string | null = $state(null);
     let deleting = $state(false);
+    let errorMsg: string | null = $state(null);
     let unlisten: UnlistenFn | undefined;
 
     let reclaimable = $derived(
@@ -84,6 +85,7 @@
         view = "scanning";
         scanProgress = 0;
         scanMessage = "Starting scan…";
+        errorMsg = null;
         try {
             result = await startDiskScan();
             volume = await fetchDiskVolumeInfo();
@@ -91,7 +93,8 @@
             expandedCategories = new Set(
                 result.categories.map((c) => c.category),
             );
-        } catch {
+        } catch (e) {
+            errorMsg = String(e);
             view = result ? "results" : "ready";
         }
     }
@@ -110,10 +113,11 @@
 
     async function deleteOne(id: string) {
         deleting = true;
+        errorMsg = null;
         try {
             await deleteDiskItems([id]);
-        } catch {
-            /* some files may be locked */
+        } catch (e) {
+            errorMsg = String(e);
         }
         confirmDeleteId = null;
         result = await fetchDiskScanResult();
@@ -128,10 +132,11 @@
 
     async function deleteAll() {
         deleting = true;
+        errorMsg = null;
         try {
             await deleteAllDiskItems();
-        } catch {
-            /* some files may be locked */
+        } catch (e) {
+            errorMsg = String(e);
         }
         confirmDeleteAll = false;
         result = await fetchDiskScanResult();
@@ -185,6 +190,9 @@
 </script>
 
 <div class="disk-panel">
+    {#if errorMsg}
+        <p class="error-text">{errorMsg}</p>
+    {/if}
     {#if view === "detail" && detail}
         <div class="detail-view">
             <div class="card detail-card">
@@ -479,6 +487,15 @@
         flex: 1;
         min-height: 0;
         overflow: hidden;
+    }
+
+    .error-text {
+        font-size: 11px;
+        color: var(--color-danger);
+        background: var(--color-danger-soft);
+        padding: 4px 8px;
+        border-radius: var(--radius-sm);
+        flex-shrink: 0;
     }
 
     .card {

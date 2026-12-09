@@ -1,13 +1,16 @@
 <script lang="ts">
     import { convertFileSrc } from "@tauri-apps/api/core";
-    import { Cpu, Image as ImageIcon, Terminal } from "@lucide/svelte";
+    import { Cpu, File as FileIcon, Folder, Image as ImageIcon, Pin, Terminal } from "@lucide/svelte";
     import type { ClipboardItem } from "$types/clipboard";
     import { slide } from "svelte/transition";
     import {
         formatClipboardTime,
         formatFileSize,
+        isHexColor,
+        isImagePath,
         isRasterIcon,
         isUrl,
+        parseFilePaths,
         previewText,
         thumbPathFor,
     } from "$types/clipboard";
@@ -17,6 +20,7 @@
         openClipboardUrl,
         pasteClipboardItem,
         pastePlainClipboardItem,
+        pinClipboardItem,
         previewClipboardItem,
         revealClipboardItem,
     } from "$services/clipboard";
@@ -51,6 +55,30 @@
     let showUrlAction = $derived(isUrl(item));
     let showFileActions = $derived(
         item.content_type === "image" && !!item.image_path,
+    );
+
+    let filePaths = $derived(
+        item.content_type === "files" ? parseFilePaths(item) : [],
+    );
+    let singlePath = $derived(filePaths.length === 1 ? filePaths[0] : null);
+    let fileIsImage = $derived(!!singlePath && isImagePath(singlePath));
+    let fileIsDir = $derived(
+        !!singlePath &&
+            (singlePath.endsWith("\\") || singlePath.endsWith("/")),
+    );
+    let fileTitle = $derived(
+        singlePath
+            ? (singlePath
+                  .replace(/[\\/]+$/, "")
+                  .split(/[\\/]/)
+                  .pop() ?? singlePath)
+            : "",
+    );
+    let filePreviewFailed = $state(false);
+    let fileSrc = $derived(
+        singlePath && fileIsImage && !filePreviewFailed
+            ? convertFileSrc(singlePath)
+            : null,
     );
 
     let highlightedPreview = $derived(highlightText(preview || "Empty text", highlight));
@@ -123,8 +151,45 @@
                     </div>
                 </div>
             {/if}
+        {:else if filePaths.length === 1}
+            {#if fileSrc}
+                <div class="image-head">
+                    <img
+                        class="thumb"
+                        src={fileSrc}
+                        alt=""
+                        onerror={() => (filePreviewFailed = true)}
+                    />
+                    <div class="image-meta">
+                        <span class="image-title">{fileTitle}</span>
+                    </div>
+                </div>
+            {:else}
+                <div class="file-row">
+                    <span class="file-icon">
+                        {#if fileIsDir}
+                            <Folder size={14} />
+                        {:else}
+                            <FileIcon size={14} />
+                        {/if}
+                    </span>
+                    <span class="file-name">{fileTitle}</span>
+                </div>
+            {/if}
+
+            {#if expanded}
+                <div class="text-preview expanded">
+                    {@html highlightedPreview}
+                </div>
+            {/if}
         {:else}
             <div class="text-preview" class:expanded>
+                {#if item.text_content && isHexColor(item.text_content)}
+                    <span
+                        class="swatch"
+                        style="background-color: {item.text_content.trim()}"
+                    ></span>
+                {/if}
                 {@html highlightedPreview}
             </div>
         {/if}
@@ -144,6 +209,9 @@
                 <div class="app-icon placeholder"></div>
             {/if}
             <span class="source">{item.source_app ?? "Unknown"}</span>
+            {#if item.pinned}
+                <span class="pin-badge"><Pin size={11} /></span>
+            {/if}
             <span class="time">{timeLabel}</span>
         </div>
     </button>
@@ -170,6 +238,13 @@
                 onclick={() => run(() => pastePlainClipboardItem(item.id))}
             >
                 <span>Paste plain text</span><kbd>P</kbd>
+            </button>
+            <button
+                type="button"
+                class="action"
+                onclick={() => run(() => pinClipboardItem(item.id, !item.pinned))}
+            >
+                <span>{item.pinned ? "Unpin" : "Pin"}</span>
             </button>
             {#if showUrlAction}
                 <button
@@ -259,6 +334,45 @@
 
     .text-preview.expanded::-webkit-scrollbar {
         display: none;
+    }
+
+    .swatch {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        border: 1px solid var(--color-border-subtle);
+        margin-right: 6px;
+        vertical-align: -2px;
+    }
+
+    .pin-badge {
+        color: var(--color-text-muted);
+        flex-shrink: 0;
+    }
+
+    .file-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 14px 10px;
+        border-bottom: 1px solid var(--color-border-subtle);
+    }
+
+    .file-icon {
+        display: grid;
+        place-items: center;
+        color: var(--color-text-tertiary);
+        flex-shrink: 0;
+    }
+
+    .file-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .image-head {

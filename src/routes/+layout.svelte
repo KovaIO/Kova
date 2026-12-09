@@ -2,6 +2,7 @@
     import { onMount } from "svelte";
     import "../global.css";
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+    import { getCurrentWindow } from "@tauri-apps/api/window";
     import { loadPreferences, setPreferences } from "$stores/preferences";
     import type { Preferences } from "$types/preferences";
 
@@ -32,6 +33,21 @@
 
         return () => {
             document.removeEventListener("contextmenu", disableContextMenu);
+        };
+    });
+
+    onMount(() => {
+        const closeOnEscape = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            queueMicrotask(() => {
+                if (!e.defaultPrevented) void getCurrentWindow().hide();
+            });
+        };
+
+        window.addEventListener("keydown", closeOnEscape);
+
+        return () => {
+            window.removeEventListener("keydown", closeOnEscape);
         };
     });
 </script>

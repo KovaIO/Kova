@@ -25,14 +25,32 @@ impl UpdateState {
 }
 
 pub async fn check_for_updates(app: AppHandle) {
+    let mut delay = std::time::Duration::from_secs(5 * 60);
+    loop {
+        if check_once(app.clone()).await {
+            return;
+        }
+        tokio::time::sleep(delay).await;
+        delay = retry_delay(delay);
+    }
+}
+
+/// 5 min doubling to a 6 h cap: transient failures retry, steady state checks rarely
+fn retry_delay(prev: std::time::Duration) -> std::time::Duration {
+    prev.saturating_mul(2)
+        .min(std::time::Duration::from_secs(6 * 60 * 60))
+}
+
+/// Returns true when an update was found and its window shown
+async fn check_once(app: AppHandle) -> bool {
     let updater = match app.updater() {
         Ok(u) => u,
-        Err(_) => return,
+        Err(_) => return false,
     };
 
     let update = match updater.check().await {
         Ok(Some(u)) => u,
-        _ => return,
+        _ => return false,
     };
 
     let notes = update.body.clone().unwrap_or_default();
@@ -80,6 +98,24 @@ pub async fn check_for_updates(app: AppHandle) {
         }
         let _ = win.show();
     }
+
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn retry_delay_doubles_and_caps() {
+        let mut d = retry_delay(Duration::from_secs(5 * 60));
+        assert_eq!(d, Duration::from_secs(10 * 60));
+        for _ in 0..30 {
+            d = retry_delay(d);
+        }
+        assert_eq!(d, Duration::from_secs(6 * 60 * 60));
+    }
 }
 
 #[tauri::command]
@@ -107,14 +143,23 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         *dl = true;
     }
 
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let update = updater.check().await.map_err(|e| e.to_string())?;
-    let update = update.ok_or("no update available")?;
+    let result = async {
+        let updater = app.updater().map_err(|e| e.to_string())?;
+        let update = updater.check().await.map_err(|e| e.to_string())?;
+        let update = update.ok_or("no update available")?;
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())
+    }
+    .await;
 
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
+    if let Err(e) = result {
+        if let Ok(mut dl) = state.downloading.lock() {
+            *dl = false;
+        }
+        return Err(e);
+    }
 
     app.restart();
 }

@@ -11,7 +11,7 @@ export const CLIPBOARD_HISTORY_OPTIONS = [
   },
 ];
 
-export type ClipboardContentType = "text" | "image";
+export type ClipboardContentType = "text" | "image" | "files";
 
 export interface ClipboardItem {
   id: number;
@@ -26,6 +26,7 @@ export interface ClipboardItem {
   image_size: number | null;
   image_filename: string | null;
   created_at: number;
+  pinned: boolean;
 }
 
 export function formatHistoryLimit(value: number): string {
@@ -42,6 +43,11 @@ export function formatClipboardTime(unixSeconds: number): string {
 }
 
 export function previewText(item: ClipboardItem, maxLen = 220): string {
+  if (item.content_type === "files" && item.text_content) {
+    const joined = parseFilePaths(item).join("\n");
+    return joined.length <= maxLen ? joined : `${joined.slice(0, maxLen)}…`;
+  }
+
   if (item.content_type !== "text" || !item.text_content) {
     return "";
   }
@@ -52,6 +58,27 @@ export function previewText(item: ClipboardItem, maxLen = 220): string {
   }
 
   return `${normalized.slice(0, maxLen)}…`;
+}
+
+export function parseFilePaths(item: ClipboardItem): string[] {
+  try {
+    const parsed = JSON.parse(item.text_content ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|bmp|webp|tiff?|avif|ico|svg)$/i;
+
+export function isImagePath(path: string): boolean {
+  return IMAGE_FILE.test(path);
+}
+
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+export function isHexColor(text: string | null | undefined): boolean {
+  return !!text && HEX_COLOR.test(text.trim());
 }
 
 export function isRasterIcon(icon: string | null | undefined): icon is string {

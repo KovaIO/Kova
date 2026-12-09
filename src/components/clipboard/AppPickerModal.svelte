@@ -65,7 +65,12 @@
 <div
     class="backdrop"
     on:click={handleBackdrop}
-    on:keydown={(e) => e.key === "Escape" && onclose()}
+    on:keydown={(e) => {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            onclose();
+        }
+    }}
     role="dialog"
     aria-modal="true"
     tabindex="-1"

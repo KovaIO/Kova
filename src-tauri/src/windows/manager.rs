@@ -119,7 +119,11 @@ pub fn resolve_rect(
     gap: u32,
 ) -> Option<WindowRect> {
     let window = app.get_webview_window("home")?;
-    let monitor = window.primary_monitor().ok()??;
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
 
     let area = monitor.work_area();
     let sw = area.size.width as f64;

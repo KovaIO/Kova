@@ -36,7 +36,18 @@ async function updateSection<S extends UpdatableSection>(
 
   const prefs = { ...current[section], ...patch };
 
-  await invoke(UPDATE_COMMANDS[section], { prefs });
+  preferences.update((c) =>
+    c ? ({ ...c, [section]: { ...c[section], ...patch } } as Preferences) : c,
+  );
+
+  try {
+    await invoke(UPDATE_COMMANDS[section], { prefs });
+  } catch (e) {
+    preferences.update((c) =>
+      c ? ({ ...c, [section]: current[section] } as Preferences) : c,
+    );
+    throw e;
+  }
 }
 
 export function updateGeneral(patch: Partial<GeneralPreferences>) {
@@ -53,6 +64,7 @@ export function updateAppearance(patch: Partial<AppearancePreferences>) {
 
 export function updateShortcuts(shortcuts: Shortcut[]) {
   const normalized = normalizeStoredShortcuts(shortcuts);
+  const previous = get(preferences)?.shortcuts;
 
   preferences.update((current) =>
     current
@@ -62,6 +74,13 @@ export function updateShortcuts(shortcuts: Shortcut[]) {
 
   return invoke("update_shortcuts", {
     shortcuts: shortcutsForApi(normalized),
+  }).catch((e) => {
+    if (previous) {
+      preferences.update((current) =>
+        current ? { ...current, shortcuts: previous } : current,
+      );
+    }
+    throw e;
   });
 }
 

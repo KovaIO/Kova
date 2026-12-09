@@ -36,6 +36,40 @@ pub fn parse_shortcut(keys: &str) -> Option<Shortcut> {
                 code = Some(Code::Enter);
             }
 
+            "escape" | "esc" => {
+                code = Some(Code::Escape);
+            }
+
+            "backspace" => {
+                code = Some(Code::Backspace);
+            }
+
+            "delete" | "del" => {
+                code = Some(Code::Delete);
+            }
+
+            "f1" => code = Some(Code::F1),
+            "f2" => code = Some(Code::F2),
+            "f3" => code = Some(Code::F3),
+            "f4" => code = Some(Code::F4),
+            "f5" => code = Some(Code::F5),
+            "f6" => code = Some(Code::F6),
+            "f7" => code = Some(Code::F7),
+            "f8" => code = Some(Code::F8),
+            "f9" => code = Some(Code::F9),
+            "f10" => code = Some(Code::F10),
+            "f11" => code = Some(Code::F11),
+            "f12" => code = Some(Code::F12),
+
+            "[" => code = Some(Code::BracketLeft),
+            "]" => code = Some(Code::BracketRight),
+            "\\" => code = Some(Code::Backslash),
+            ";" => code = Some(Code::Semicolon),
+            "'" => code = Some(Code::Quote),
+            "," => code = Some(Code::Comma),
+            "." => code = Some(Code::Period),
+            "/" => code = Some(Code::Slash),
+
             "up" | "↑" => {
                 code = Some(Code::ArrowUp);
             }
@@ -120,5 +154,20 @@ pub fn parse_shortcut(keys: &str) -> Option<Shortcut> {
         Some(Shortcut::new(None, code))
     } else {
         Some(Shortcut::new(Some(modifiers), code))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_shortcut;
+
+    #[test]
+    fn parses_keys_the_capture_ui_can_emit() {
+        assert!(parse_shortcut("Ctrl + F5").is_some());
+        assert!(parse_shortcut("Alt + Shift + [").is_some());
+        assert!(parse_shortcut("Ctrl + Escape").is_some());
+        assert!(parse_shortcut("Ctrl + /").is_some());
+        assert!(parse_shortcut("Ctrl + NotAKey").is_none());
+        assert!(parse_shortcut("").is_none());
     }
 }

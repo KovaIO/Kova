@@ -7,29 +7,43 @@ pub fn quit_process(pid: u32) -> Result<(), String> {
         EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
     };
 
-    unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        let mut window_pid = 0u32;
+    struct CloseRequest {
+        pid: u32,
+        found: bool,
+    }
 
+    unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let data = &mut *(lparam.0 as *mut CloseRequest);
+
+        let mut window_pid = 0u32;
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut window_pid));
         }
 
-        let target_pid = lparam.0 as u32;
-
-        if window_pid == target_pid {
+        if window_pid == data.pid {
             unsafe {
-                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                if PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() {
+                    data.found = true;
+                }
             }
         }
 
         windows::core::BOOL(1)
     }
 
+    let mut data = CloseRequest {
+        pid,
+        found: false,
+    };
     unsafe {
-        let _ = EnumWindows(Some(enum_windows_proc), LPARAM(pid as isize));
+        let _ = EnumWindows(Some(enum_windows_proc), LPARAM(&mut data as *mut _ as isize));
     }
 
-    Ok(())
+    if data.found {
+        Ok(())
+    } else {
+        Err("No window to close for this process".into())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -42,10 +56,10 @@ pub fn quit_process(pid: u32) -> Result<(), String> {
 
     let proc = sys.process(Pid::from_u32(pid)).ok_or("Process not found")?;
 
-    proc.kill_with(Signal::Term)
-        .ok_or("Failed to terminate process")?;
-
-    Ok(())
+    match proc.kill_with(Signal::Term) {
+        Some(true) => Ok(()),
+        _ => Err("Failed to terminate process".into()),
+    }
 }
 
 pub fn force_quit_process(pid: u32) -> Result<(), String> {
@@ -55,7 +69,9 @@ pub fn force_quit_process(pid: u32) -> Result<(), String> {
 
     let proc = sys.process(Pid::from_u32(pid)).ok_or("Process not found")?;
 
-    proc.kill();
-
-    Ok(())
+    if proc.kill() {
+        Ok(())
+    } else {
+        Err("Failed to kill process".into())
+    }
 }

@@ -91,4 +91,9 @@ impl ClipboardService {
         let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
         storage.trim_to_limit(max).map_err(|e| e.to_string())
     }
+
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<(), String> {
+        let storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
+        storage.set_pinned(id, pinned).map_err(|e| e.to_string())
+    }
 }
