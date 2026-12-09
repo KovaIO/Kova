@@ -26,7 +26,10 @@
 
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
-            open = false;
+            if (open) {
+                e.preventDefault();
+                open = false;
+            }
         } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             open = !open;

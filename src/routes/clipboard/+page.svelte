@@ -125,6 +125,7 @@
         }
 
         if (event.key === "Escape" && searchFocused) {
+            event.preventDefault();
             search = "";
             searchInput?.blur();
             return;

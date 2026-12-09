@@ -142,6 +142,7 @@
             const entry = results[selected];
             if (entry) void launch(entry);
         } else if (event.key === "Escape") {
+            event.preventDefault();
             if (menu) closeMenu();
             else if (query) query = "";
             else void hideWindow();

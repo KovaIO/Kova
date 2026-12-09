@@ -25,6 +25,7 @@
             e.preventDefault();
             addUrl();
         } else if (e.key === "Escape") {
+            e.preventDefault();
             onclose();
         }
     }
