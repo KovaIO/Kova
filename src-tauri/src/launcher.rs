@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -34,46 +35,51 @@ pub fn get_launcher_entries() -> Vec<LauncherEntry> {
         })
         .collect();
 
-    entries.extend(scan_user_dirs());
-    entries.extend(scan_drive_roots());
+    let mut seen: HashSet<String> = entries.iter().map(|e| e.path.clone()).collect();
+    for root in search_roots() {
+        scan_depth(&root, MAX_ENTRIES_PER_ROOT, &mut entries, &mut seen);
+    }
     entries
 }
 
-// Caps keep the first load fast without an index.
-// shortcut: depth 4, 6000 entries — index if users report missing deep files
+// Depth and per-root budget keep the first load fast without an index;
+// truncation within a root is DFS-arbitrary.
+// shortcut: depth 4, 4000/root — index if users report missing deep files
 const MAX_DEPTH: usize = 4;
-const MAX_ENTRIES: usize = 6000;
+const MAX_ENTRIES_PER_ROOT: usize = 4000;
 
-fn scan_user_dirs() -> Vec<LauncherEntry> {
-    let roots: Vec<PathBuf> = [
+/// User dirs first (full depth where searches usually land), then every
+/// existing drive letter/volume — other partitions and mapped network drives.
+/// The home root reaches cloud sync folders (Dropbox, OneDrive, Google Drive).
+fn search_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = [
         dirs::download_dir(),
         dirs::document_dir(),
         dirs::desktop_dir(),
+        dirs::home_dir(),
     ]
     .into_iter()
     .flatten()
     .collect();
 
-    let mut seen = std::collections::HashSet::new();
-    let mut entries = Vec::new();
-
-    for root in roots {
-        if seen.insert(root.clone()) {
-            scan_depth(&root, &mut entries);
-        }
-    }
-
-    entries
+    roots.extend(drive_roots());
+    roots
 }
 
-fn scan_depth(root: &Path, entries: &mut Vec<LauncherEntry>) {
+fn scan_depth(
+    root: &Path,
+    budget: usize,
+    entries: &mut Vec<LauncherEntry>,
+    seen: &mut HashSet<String>,
+) {
+    let start = entries.len();
     for result in WalkDir::new(root)
         .min_depth(1)
         .max_depth(MAX_DEPTH)
         .into_iter()
         .filter_entry(is_searchable)
     {
-        if entries.len() >= MAX_ENTRIES {
+        if entries.len() - start >= budget {
             break;
         }
         let Ok(entry) = result else {
@@ -82,53 +88,48 @@ fn scan_depth(root: &Path, entries: &mut Vec<LauncherEntry>) {
         let Some(kind) = kind_of(&entry) else {
             continue; // symlinks are skipped, never followed
         };
+        let path = entry.path().to_string_lossy().to_string();
+        if !seen.insert(path.clone()) {
+            continue; // home and drive roots overlap (C:\Users\...)
+        }
         entries.push(LauncherEntry {
             name: entry.file_name().to_string_lossy().to_string(),
-            path: entry.path().to_string_lossy().to_string(),
+            path,
             kind,
             icon: None,
         });
     }
 }
 
-/// Top level of every fixed drive — reaches folders outside the user profile
-/// without walking whole disks. Dirs only: drive roots are otherwise noise.
-fn scan_drive_roots() -> Vec<LauncherEntry> {
-    let mut entries = Vec::new();
-    for root in drive_roots() {
-        scan_shallow(&root, &mut entries);
-    }
-    entries
-}
+// Pruned by name at any depth — pure noise that would burn the budget.
+// shortcut: name-based, so a user folder called e.g. "Recovery" stays invisible
+#[cfg(target_os = "windows")]
+const SYSTEM_DIRS: &[&str] = &[
+    "Windows",
+    "Program Files",
+    "Program Files (x86)",
+    "ProgramData",
+    "$Recycle.Bin",
+    "System Volume Information",
+    "Recovery",
+    "AppData",
+];
 
-fn scan_shallow(root: &Path, entries: &mut Vec<LauncherEntry>) {
-    let Ok(read) = std::fs::read_dir(root) else {
-        return;
-    };
+// "Users" too: the volume walk would duplicate the home root under a
+// different path root (/Volumes/X/Users vs /Users)
+#[cfg(target_os = "macos")]
+const SYSTEM_DIRS: &[&str] = &["System", "Library", "Applications", "private", "Users"];
 
-    for entry in read.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() {
-            continue;
-        }
-        entries.push(LauncherEntry {
-            name: entry.file_name().to_string_lossy().to_string(),
-            path: entry.path().to_string_lossy().to_string(),
-            kind: EntryKind::Dir,
-            icon: None,
-        });
-    }
-}
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const SYSTEM_DIRS: &[&str] = &[];
 
 fn is_searchable(entry: &walkdir::DirEntry) -> bool {
     let name = entry.file_name().to_string_lossy();
     if name.starts_with('.') {
         return false;
     }
-    // build output dirs drown the entry cap
-    !matches!(name.as_ref(), "node_modules" | "target")
+    // build output and system dirs drown the per-root budget
+    !matches!(name.as_ref(), "node_modules" | "target") && !SYSTEM_DIRS.contains(&name.as_ref())
 }
 
 fn kind_of(entry: &walkdir::DirEntry) -> Option<EntryKind> {
@@ -183,7 +184,7 @@ mod tests {
         std::fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
 
         let mut entries = Vec::new();
-        scan_depth(&root, &mut entries);
+        scan_depth(&root, usize::MAX, &mut entries, &mut HashSet::new());
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
 
         // single-component joins only: join("sub/inner") keeps the '/' and
@@ -192,7 +193,13 @@ mod tests {
         assert!(paths.contains(&root.join("sub").to_str().unwrap()));
         assert!(paths.contains(&root.join("sub").join("inner.txt").to_str().unwrap()));
         assert!(paths.contains(
-            &root.join("a").join("b").join("c").join("deep.txt").to_str().unwrap()
+            &root
+                .join("a")
+                .join("b")
+                .join("c")
+                .join("deep.txt")
+                .to_str()
+                .unwrap()
         ));
         assert!(!paths.iter().any(|p| p.contains(".hidden")));
         assert!(!paths.iter().any(|p| p.contains("toodeep")));
@@ -207,17 +214,60 @@ mod tests {
     }
 
     #[test]
-    fn shallow_scan_lists_top_level_directories_only() {
-        let base = std::env::temp_dir().join(format!("kova_launch_shallow_{}", std::process::id()));
-        std::fs::create_dir_all(base.join("folder/inner")).unwrap();
-        std::fs::write(base.join("file.txt"), "x").unwrap();
+    fn per_root_budget_caps_a_walk() {
+        let base = std::env::temp_dir().join(format!("kova_launch_budget_{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        for i in 0..5 {
+            std::fs::write(base.join(format!("f{i}.txt")), "x").unwrap();
+        }
 
         let mut entries = Vec::new();
-        scan_shallow(&base, &mut entries);
+        scan_depth(&base, 2, &mut entries, &mut HashSet::new());
 
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "folder");
-        assert_eq!(entries[0].kind, EntryKind::Dir);
+        assert_eq!(entries.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rescanning_a_root_adds_no_duplicates() {
+        let base = std::env::temp_dir().join(format!("kova_launch_dedup_{}", std::process::id()));
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub").join("file.txt"), "x").unwrap();
+
+        let mut entries = Vec::new();
+        let mut seen = HashSet::new();
+        scan_depth(&base, usize::MAX, &mut entries, &mut seen);
+        let first = entries.len();
+        scan_depth(&base, usize::MAX, &mut entries, &mut seen);
+
+        assert!(first > 0);
+        assert_eq!(entries.len(), first);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn system_dirs_are_pruned() {
+        let base = std::env::temp_dir().join(format!("kova_launch_sys_{}", std::process::id()));
+        std::fs::create_dir_all(base.join("Windows").join("System32")).unwrap();
+        std::fs::write(
+            base.join("Windows").join("System32").join("kernel32.dll"),
+            "x",
+        )
+        .unwrap();
+        std::fs::create_dir_all(base.join("Program Files").join("App")).unwrap();
+        std::fs::write(base.join("Program Files").join("App").join("app.exe"), "x").unwrap();
+        std::fs::create_dir_all(base.join("ok")).unwrap();
+
+        let mut entries = Vec::new();
+        scan_depth(&base, usize::MAX, &mut entries, &mut HashSet::new());
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+
+        assert!(paths.iter().any(|p| p.ends_with("ok")));
+        assert!(!paths.iter().any(|p| p.contains("Windows")));
+        assert!(!paths.iter().any(|p| p.contains("Program Files")));
 
         let _ = std::fs::remove_dir_all(&base);
     }
