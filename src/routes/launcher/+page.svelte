@@ -30,6 +30,7 @@
     let input = $state<HTMLInputElement | undefined>();
     let listEl = $state<HTMLDivElement | undefined>();
     let searchCardEl = $state<HTMLDivElement | undefined>();
+    let menu = $state<{ x: number; y: number; entry: SearchEntry } | null>(null);
 
     let entriesRequested = false;
     let calcSeq = 0;
@@ -125,6 +126,8 @@
     }
 
     function onKeydown(event: KeyboardEvent) {
+        // a context menu dismisses on any key; Escape is handled below
+        if (menu && event.key !== "Escape") closeMenu();
         if (event.key === "ArrowDown") {
             event.preventDefault();
             if (results.length) {
@@ -139,7 +142,8 @@
             const entry = results[selected];
             if (entry) void launch(entry);
         } else if (event.key === "Escape") {
-            if (query) query = "";
+            if (menu) closeMenu();
+            else if (query) query = "";
             else void hideWindow();
         } else if (
             event.key.length === 1 &&
@@ -163,9 +167,35 @@
         }
     }
 
+    function openMenu(event: MouseEvent, entry: SearchEntry, index: number) {
+        event.preventDefault(); // suppresses the native context menu
+        selected = index;
+        // clamped so the menu never hangs off the window
+        menu = {
+            x: Math.min(event.clientX, window.innerWidth - 180),
+            y: Math.min(event.clientY, window.innerHeight - 95),
+            entry,
+        };
+    }
+
+    function closeMenu() {
+        menu = null;
+    }
+
+    async function reveal(path: string) {
+        try {
+            await invoke("reveal_path", { path });
+            // the folder is the point of revealing: get out of its way
+            await hideWindow();
+        } catch (err) {
+            console.error("reveal failed", err);
+        }
+    }
+
     function resetPanel() {
         query = "";
         calc = null;
+        menu = null;
     }
 
     onMount(() => {
@@ -186,12 +216,14 @@
 
         input?.focus();
         window.addEventListener("keydown", onKeydown);
+        window.addEventListener("click", closeMenu);
     });
 
     onDestroy(() => {
         unlistenOpen?.();
         unlistenFocus?.();
         window.removeEventListener("keydown", onKeydown);
+        window.removeEventListener("click", closeMenu);
     });
 </script>
 
@@ -246,6 +278,7 @@
                                     type="button"
                                     in:fade={{ duration: 120 }}
                                     onclick={() => launch(entry)}
+                                    oncontextmenu={(e) => openMenu(e, entry, i)}
                                     onmouseenter={() => (selected = i)}
                                 >
                                     {#if entry.kind === "app"}
@@ -278,6 +311,28 @@
                 </div>
             {/if}
         </div>
+
+        {#if menu}
+            {@const m = menu}
+            <div class="ctx-menu" style="left: {m.x}px; top: {m.y}px" role="menu">
+                <button
+                    class="ctx-item"
+                    type="button"
+                    role="menuitem"
+                    onclick={() => void launch(m.entry)}
+                >
+                    Open
+                </button>
+                <button
+                    class="ctx-item"
+                    type="button"
+                    role="menuitem"
+                    onclick={() => void reveal(m.entry.path)}
+                >
+                    Show in Explorer
+                </button>
+            </div>
+        {/if}
     </div>
 </WindowAnimation>
 
@@ -485,5 +540,37 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    .ctx-menu {
+        position: fixed;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px;
+        min-width: 170px;
+        background: var(--color-main-bg);
+        backdrop-filter: blur(var(--blur-glass));
+        border: 2px solid var(--color-border-subtle);
+        border-radius: var(--radius-md);
+    }
+
+    .ctx-item {
+        padding: 8px 10px;
+        border: none;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--color-text-secondary);
+        font-size: 13px;
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: background var(--transition-fast);
+    }
+
+    .ctx-item:hover {
+        background: var(--color-button-bg);
+        color: var(--color-text-primary);
     }
 </style>

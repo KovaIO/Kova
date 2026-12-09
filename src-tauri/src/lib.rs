@@ -38,7 +38,7 @@ use commands::{
     paste_plain_clipboard_item, pin_clipboard_item, preview_clipboard_item, quit_process_cmd,
     reveal_clipboard_item, save_monitor_dim, save_workspace_profile, set_menu_bar_visible,
     start_disk_scan, update_appearance_preferences, update_clipboard_preferences,
-    update_general_preferences, update_shortcuts, get_launcher_entries,
+    update_general_preferences, update_shortcuts, get_launcher_entries, reveal_path,
 };
 
 use clipboard::start_clipboard_watcher;
@@ -141,7 +141,8 @@ pub fn run() {
             install_update,
             launch_app,
             evaluate_expression,
-            get_launcher_entries
+            get_launcher_entries,
+            reveal_path
         ])
         .setup(|app| {
             let app_state = initialize_app_state(app)?;
