@@ -14,8 +14,17 @@
         icon?: string | null;
     }
 
+    interface SearchEntry extends LauncherEntry {
+        // lowercase name + newline + path, built once at load — the newline
+        // keeps cross-boundary matches impossible (input can't contain one)
+        search: string;
+    }
+
+    // Render cap: DOM nodes per keystroke, not the scan, cause the freeze.
+    const MAX_RESULTS = 100;
+
     let query = $state("");
-    let entries = $state<LauncherEntry[] | null>(null);
+    let entries = $state<SearchEntry[] | null>(null);
     let selected = $state(0);
     let calc = $state<string | null>(null);
     let input = $state<HTMLInputElement | undefined>();
@@ -33,11 +42,14 @@
 
     let results = $derived.by(() => {
         if (!needle || !entries) return [];
-        return entries.filter(
-            (e) =>
-                e.name.toLowerCase().includes(needle) ||
-                e.path.toLowerCase().includes(needle),
-        );
+        const matches: SearchEntry[] = [];
+        for (const e of entries) {
+            if (e.search.includes(needle)) {
+                matches.push(e);
+                if (matches.length >= MAX_RESULTS) break;
+            }
+        }
+        return matches;
     });
 
     async function hideWindow() {
@@ -50,7 +62,7 @@
         entriesRequested = true;
         const list = await invoke<LauncherEntry[]>("get_launcher_entries").catch(() => null);
         if (list) {
-            entries = list;
+            entries = list.map((e) => ({ ...e, search: `${e.name}\n${e.path}`.toLowerCase() }));
         } else {
             entriesRequested = false;
         }
