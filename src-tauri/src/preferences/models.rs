@@ -41,7 +41,7 @@ impl Default for Preferences {
                 },
                 Shortcut {
                     action: ShortcutAction::OpenLauncher,
-                    keys: "Alt + Shift + Space".to_string(),
+                    keys: "Alt + `".to_string(),
                 },
             ],
         }
