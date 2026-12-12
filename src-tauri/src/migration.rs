@@ -77,6 +77,19 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             height REAL NOT NULL DEFAULT 0.5,
             urls TEXT DEFAULT '[]'
         );
+
+        CREATE TABLE IF NOT EXISTS content_meta (
+            path TEXT PRIMARY KEY,
+            mtime INTEGER NOT NULL,
+            size INTEGER NOT NULL
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(
+            name,
+            path,
+            content,
+            tokenize = 'trigram'
+        );
         ",
     )?;
 
