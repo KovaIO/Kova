@@ -23,6 +23,47 @@
     // Render cap: DOM nodes per keystroke, not the scan, cause the freeze.
     const MAX_RESULTS = 100;
 
+    const FILE_TYPES: Record<string, [string, string]> = {
+        pdf: ["PDF", "#e05252"],
+        doc: ["DOC", "#5b8def"],
+        docx: ["DOCX", "#5b8def"],
+        rtf: ["RTF", "#5b8def"],
+        odt: ["ODT", "#5b8def"],
+        xls: ["XLS", "#3fbf7f"],
+        xlsx: ["XLSX", "#3fbf7f"],
+        csv: ["CSV", "#3fbf7f"],
+        ppt: ["PPT", "#ef8f3c"],
+        pptx: ["PPTX", "#ef8f3c"],
+        zip: ["ZIP", "#a78bfa"],
+        rar: ["RAR", "#a78bfa"],
+        "7z": ["7Z", "#a78bfa"],
+        tar: ["TAR", "#a78bfa"],
+        gz: ["GZ", "#a78bfa"],
+        png: ["PNG", "#2fbfb0"],
+        jpg: ["JPG", "#2fbfb0"],
+        jpeg: ["JPEG", "#2fbfb0"],
+        gif: ["GIF", "#2fbfb0"],
+        webp: ["WEBP", "#2fbfb0"],
+        svg: ["SVG", "#2fbfb0"],
+        bmp: ["BMP", "#2fbfb0"],
+        mp3: ["MP3", "#d667c9"],
+        wav: ["WAV", "#d667c9"],
+        flac: ["FLAC", "#d667c9"],
+        ogg: ["OGG", "#d667c9"],
+        m4a: ["M4A", "#d667c9"],
+        mp4: ["MP4", "#5ec8f0"],
+        mkv: ["MKV", "#5ec8f0"],
+        avi: ["AVI", "#5ec8f0"],
+        mov: ["MOV", "#5ec8f0"],
+        webm: ["WEBM", "#5ec8f0"],
+    };
+
+    function fileType(name: string): [string, string] | null {
+        const dot = name.lastIndexOf(".");
+        if (dot <= 0) return null;
+        return FILE_TYPES[name.slice(dot + 1).toLowerCase()] ?? null;
+    }
+
     let query = $state("");
     let entries = $state<SearchEntry[] | null>(null);
     let selected = $state(0);
@@ -295,7 +336,17 @@
                                     {:else if entry.kind === "dir"}
                                         <span class="entry-icon kind"><Folder size={15} /></span>
                                     {:else}
-                                        <span class="entry-icon kind"><FileIcon size={15} /></span>
+                                        {@const ft = fileType(entry.name)}
+                                        {#if ft}
+                                            <span
+                                                class="entry-icon kind file-type"
+                                                style="color: {ft[1]}; background: color-mix(in srgb, {ft[1]} 14%, var(--color-button-bg))"
+                                            >
+                                                {ft[0]}
+                                            </span>
+                                        {:else}
+                                            <span class="entry-icon kind"><FileIcon size={15} /></span>
+                                        {/if}
                                     {/if}
                                     <span class="entry-info">
                                         <span class="entry-name">{entry.name}</span>
@@ -519,6 +570,13 @@
         color: var(--color-text-dim);
     }
 
+    .entry-icon.file-type {
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        border-color: transparent;
+    }
+
     .entry-info {
         display: flex;
         flex-direction: column;
@@ -529,7 +587,7 @@
     .entry-name {
         font-size: 13.5px;
         font-weight: 500;
-        color: var(--color-text-secondary);
+        color: var(--color-text-primary);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
