@@ -71,7 +71,7 @@
     let input = $state<HTMLInputElement | undefined>();
     let listEl = $state<HTMLDivElement | undefined>();
     let searchCardEl = $state<HTMLDivElement | undefined>();
-    let menu = $state<{ x: number; y: number; entry: SearchEntry } | null>(null);
+    let menu = $state<{ x: number; y: number; entry: SearchEntry; sel: number } | null>(null);
 
     let entriesRequested = false;
     let calcSeq = 0;
@@ -167,8 +167,28 @@
     }
 
     function onKeydown(event: KeyboardEvent) {
-        // a context menu dismisses on any key; Escape is handled below
-        if (menu && event.key !== "Escape") closeMenu();
+        if (menu) {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                menu = {
+                    ...menu,
+                    sel:
+                        event.key === "ArrowDown"
+                            ? Math.min(menu.sel + 1, 1)
+                            : Math.max(menu.sel - 1, 0),
+                };
+                return;
+            }
+            if (event.key === "Enter") {
+                event.preventDefault();
+                const m = menu;
+                closeMenu();
+                if (m.sel === 0) void launch(m.entry);
+                else void reveal(m.entry.path);
+                return;
+            }
+            if (event.key !== "Escape") closeMenu();
+        }
         if (event.key === "ArrowDown") {
             event.preventDefault();
             if (results.length) {
@@ -181,7 +201,12 @@
             scrollSelectedIntoView();
         } else if (event.key === "Enter") {
             const entry = results[selected];
-            if (entry) void launch(entry);
+            if (entry && event.shiftKey) {
+                // keyboard equivalent of right-clicking the selected card
+                openMenuForKeyboard(entry, selected);
+            } else if (entry) {
+                void launch(entry);
+            }
         } else if (event.key === "Escape") {
             event.preventDefault();
             if (menu) closeMenu();
@@ -212,11 +237,23 @@
     function openMenu(event: MouseEvent, entry: SearchEntry, index: number) {
         event.preventDefault(); // suppresses the native context menu
         selected = index;
+        showMenu(event.clientX, event.clientY, entry);
+    }
+
+    function openMenuForKeyboard(entry: SearchEntry, index: number) {
+        selected = index;
+        const rect = listEl?.querySelector(`[data-i="${index}"]`)?.getBoundingClientRect();
+        if (!rect) return;
+        showMenu(rect.right - 180, rect.bottom, entry);
+    }
+
+    function showMenu(x: number, y: number, entry: SearchEntry) {
         // clamped so the menu never hangs off the window
         menu = {
-            x: Math.min(event.clientX, window.innerWidth - 180),
-            y: Math.min(event.clientY, window.innerHeight - 95),
+            x: Math.min(x, window.innerWidth - 180),
+            y: Math.min(y, window.innerHeight - 95),
             entry,
+            sel: 0,
         };
     }
 
@@ -369,16 +406,20 @@
             <div class="ctx-menu" style="left: {m.x}px; top: {m.y}px" role="menu">
                 <button
                     class="ctx-item"
+                    class:selected={m.sel === 0}
                     type="button"
                     role="menuitem"
+                    onmouseenter={() => (menu = { ...m, sel: 0 })}
                     onclick={() => void launch(m.entry)}
                 >
                     Open
                 </button>
                 <button
                     class="ctx-item"
+                    class:selected={m.sel === 1}
                     type="button"
                     role="menuitem"
+                    onmouseenter={() => (menu = { ...m, sel: 1 })}
                     onclick={() => void reveal(m.entry.path)}
                 >
                     Show in Explorer
@@ -628,7 +669,8 @@
         transition: background var(--transition-fast);
     }
 
-    .ctx-item:hover {
+    .ctx-item:hover,
+    .ctx-item.selected {
         background: var(--color-button-bg);
         color: var(--color-text-primary);
     }
