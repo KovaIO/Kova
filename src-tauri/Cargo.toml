@@ -42,6 +42,9 @@ uuid = { version = "1.23.3", features = ["v4"] }
 chrono = "0.4.45"
 glob = "0.3"
 walkdir = "2"
+pdf-extract = "0.12"
+# zip 4.6.1 is already in the lock (transitive) — this reuses it, no new build
+zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62.2", features = [

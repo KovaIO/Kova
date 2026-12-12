@@ -18,6 +18,13 @@
         // lowercase name + newline + path, built once at load — the newline
         // keeps cross-boundary matches impossible (input can't contain one)
         search: string;
+        snippet?: string;
+    }
+
+    interface ContentHit {
+        name: string;
+        path: string;
+        snippet: string;
     }
 
     // Render cap: DOM nodes per keystroke, not the scan, cause the freeze.
@@ -64,6 +71,28 @@
         return FILE_TYPES[name.slice(dot + 1).toLowerCase()] ?? null;
     }
 
+    // Splits a snippet around case-insensitive matches of the query so the
+    // card can mark them; plain interpolation, never raw HTML from files.
+    function snippetParts(
+        text: string,
+        q: string,
+    ): { text: string; match: boolean }[] {
+        if (!q) return [{ text, match: false }];
+        const lower = text.toLowerCase();
+        const needle = q.toLowerCase();
+        const parts: { text: string; match: boolean }[] = [];
+        let i = 0;
+        for (;;) {
+            const idx = lower.indexOf(needle, i);
+            if (idx === -1) break;
+            if (idx > i) parts.push({ text: text.slice(i, idx), match: false });
+            parts.push({ text: text.slice(idx, idx + needle.length), match: true });
+            i = idx + needle.length;
+        }
+        if (i < text.length) parts.push({ text: text.slice(i), match: false });
+        return parts;
+    }
+
     let query = $state("");
     let entries = $state<SearchEntry[] | null>(null);
     let selected = $state(0);
@@ -75,12 +104,16 @@
 
     let entriesRequested = false;
     let calcSeq = 0;
+    let contentSeq = 0;
     let prevTop: number | null = null;
     let searchAnim: Animation | null = null;
     let unlistenOpen: UnlistenFn | undefined;
     let unlistenFocus: UnlistenFn | undefined;
 
     let needle = $derived(query.trim().toLowerCase());
+
+    let contentHits = $state<ContentHit[]>([]);
+    let contentPending = $state(false);
 
     let results = $derived.by(() => {
         if (!needle || !entries) return [];
@@ -93,6 +126,23 @@
         }
         return matches;
     });
+
+    // content hits the name search doesn't already show, as result rows
+    let contentOnly = $derived.by(() => {
+        const named = new Set(results.map((r) => r.path));
+        return contentHits
+            .filter((h) => !named.has(h.path))
+            .map((h) => ({
+                name: h.name,
+                path: h.path,
+                kind: "file" as const,
+                icon: null,
+                search: "",
+                snippet: h.snippet,
+            }));
+    });
+
+    let all = $derived([...results, ...contentOnly]);
 
     async function hideWindow() {
         await getCurrentWindow().hide();
@@ -125,11 +175,37 @@
         });
     });
 
+    // Content search: 3+ chars is the trigram minimum in SQLite; seq-guarded
+    // like calc so stale responses never land.
+    $effect(() => {
+        const q = needle;
+        const seq = ++contentSeq;
+        if (q.length < 3) {
+            contentHits = [];
+            contentPending = false;
+            return;
+        }
+        contentPending = true;
+        invoke<ContentHit[]>("search_content", { query: q })
+            .then((hits) => {
+                if (seq !== contentSeq) return;
+                contentHits = hits;
+                contentPending = false;
+            })
+            .catch(() => {
+                if (seq === contentSeq) {
+                    contentHits = [];
+                    contentPending = false;
+                }
+            });
+    });
+
     // FLIP: remember where the search card sat before a layout change…
     $effect.pre(() => {
         void needle;
         void entries;
         void results;
+        void contentOnly;
         void calc;
         prevTop = searchCardEl?.getBoundingClientRect().top ?? null;
     });
@@ -139,6 +215,7 @@
         void needle;
         void entries;
         void results;
+        void contentOnly;
         void calc;
         flipSearchCard();
     });
@@ -191,8 +268,8 @@
         }
         if (event.key === "ArrowDown") {
             event.preventDefault();
-            if (results.length) {
-                selected = Math.min(selected + 1, results.length - 1);
+            if (all.length) {
+                selected = Math.min(selected + 1, all.length - 1);
                 scrollSelectedIntoView();
             }
         } else if (event.key === "ArrowUp") {
@@ -200,7 +277,7 @@
             selected = Math.max(selected - 1, 0);
             scrollSelectedIntoView();
         } else if (event.key === "Enter") {
-            const entry = results[selected];
+            const entry = all[selected];
             if (entry && event.shiftKey) {
                 // keyboard equivalent of right-clicking the selected card
                 openMenuForKeyboard(entry, selected);
@@ -340,7 +417,7 @@
                 <div class="list-card" bind:this={listEl} in:fade={{ duration: 140 }}>
                     {#if entries === null}
                         <p class="empty" in:fade={{ duration: 120 }}>Loading…</p>
-                    {:else if calc || results.length > 0}
+                    {:else if calc || all.length > 0 || contentPending}
                         <div class="list">
                             {#if calc}
                                 <div class="calc-card" in:fade={{ duration: 120 }}>
@@ -349,7 +426,7 @@
                                 </div>
                             {/if}
 
-                            {#each results as entry, i}
+                            {#each all as entry, i}
                                 <button
                                     class="entry-card"
                                     class:selected={i === selected}
@@ -388,11 +465,14 @@
                                     <span class="entry-info">
                                         <span class="entry-name">{entry.name}</span>
                                         <span class="entry-path">{entry.path}</span>
+                                        {#if entry.snippet}
+                                            <span class="entry-snippet">{#each snippetParts(entry.snippet, needle) as part}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+                                        {/if}
                                     </span>
                                 </button>
                             {/each}
                         </div>
-                    {:else if !calc && results.length === 0}
+                    {:else if !calc && all.length === 0 && !contentPending}
                         <p class="empty" in:fade={{ duration: 120 }}>
                             No results for "{query.trim()}"
                         </p>
@@ -640,6 +720,25 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    /* preview block, not another path line: tinted background + marked match */
+    .entry-snippet {
+        font-size: 11px;
+        color: var(--color-text-secondary);
+        background: var(--color-button-bg);
+        border-radius: var(--radius-sm);
+        padding: 2px 6px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .entry-snippet :global(mark) {
+        background: var(--color-accent);
+        color: var(--color-accent-text);
+        border-radius: 2px;
+        padding: 0 1px;
     }
 
     .ctx-menu {

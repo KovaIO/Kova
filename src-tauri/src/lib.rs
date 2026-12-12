@@ -1,6 +1,7 @@
 mod app_state;
 mod apps;
 mod calc;
+mod content_index;
 mod clipboard;
 mod commands;
 mod disk;
@@ -39,6 +40,7 @@ use commands::{
     reveal_clipboard_item, save_monitor_dim, save_workspace_profile, set_menu_bar_visible,
     start_disk_scan, update_appearance_preferences, update_clipboard_preferences,
     update_general_preferences, update_shortcuts, get_launcher_entries, reveal_path,
+    search_content,
 };
 
 use clipboard::start_clipboard_watcher;
@@ -142,7 +144,8 @@ pub fn run() {
             launch_app,
             evaluate_expression,
             get_launcher_entries,
-            reveal_path
+            reveal_path,
+            search_content
         ])
         .setup(|app| {
             let app_state = initialize_app_state(app)?;
