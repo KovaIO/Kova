@@ -8,7 +8,8 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             launch_at_startup INTEGER NOT NULL DEFAULT 1,
             show_menu_bar INTEGER NOT NULL DEFAULT 1,
             language TEXT NOT NULL DEFAULT 'en',
-            monitor_dim INTEGER NOT NULL DEFAULT 100
+            monitor_dim INTEGER NOT NULL DEFAULT 100,
+            content_search INTEGER NOT NULL DEFAULT 1
         );
 
         CREATE TABLE IF NOT EXISTS clipboard_preferences (
@@ -92,6 +93,12 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         );
         ",
     )?;
+
+    // pre-existing databases predate the column; the error means it's already there
+    let _ = conn.execute(
+        "ALTER TABLE general_preferences ADD COLUMN content_search INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
 
     seed_defaults(conn)?;
 

@@ -37,7 +37,8 @@ impl PreferencesStorage {
 
     pub fn load_general_preferences(&self) -> Result<GeneralPreferences> {
         let mut stmt = self.conn.prepare(
-            "SELECT launch_at_startup, show_menu_bar, language, monitor_dim FROM general_preferences LIMIT 1",
+            "SELECT launch_at_startup, show_menu_bar, language, monitor_dim, content_search
+             FROM general_preferences LIMIT 1",
         )?;
         let prefs = stmt.query_row([], |row| {
             Ok(GeneralPreferences {
@@ -45,6 +46,7 @@ impl PreferencesStorage {
                 show_menu_bar: row.get(1)?,
                 language: row.get(2)?,
                 monitor_dim: row.get(3)?,
+                content_search: row.get(4)?,
             })
         })?;
         Ok(prefs)
@@ -134,8 +136,8 @@ impl PreferencesStorage {
 
     pub fn save_general_preferences(&self, prefs: &GeneralPreferences) -> Result<()> {
         self.conn.execute(
-            "UPDATE general_preferences SET launch_at_startup = ?1, show_menu_bar = ?2, language = ?3, monitor_dim = ?4",
-            params![ prefs.launch_at_startup, prefs.show_menu_bar, prefs.language, prefs.monitor_dim ],)?;
+            "UPDATE general_preferences SET launch_at_startup = ?1, show_menu_bar = ?2, language = ?3, monitor_dim = ?4, content_search = ?5",
+            params![ prefs.launch_at_startup, prefs.show_menu_bar, prefs.language, prefs.monitor_dim, prefs.content_search ],)?;
         Ok(())
     }
 

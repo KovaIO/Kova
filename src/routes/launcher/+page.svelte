@@ -6,6 +6,7 @@
     import { Search, Folder, File as FileIcon, X } from "@lucide/svelte";
     import { fade } from "svelte/transition";
     import WindowAnimation from "$components/WindowAnimation.svelte";
+    import { preferences } from "$stores/preferences";
 
     interface LauncherEntry {
         name: string;
@@ -176,11 +177,12 @@
     });
 
     // Content search: 3+ chars is the trigram minimum in SQLite; seq-guarded
-    // like calc so stale responses never land.
+    // like calc so stale responses never land. Off setting → no query at all.
     $effect(() => {
         const q = needle;
+        const enabled = $preferences?.general.content_search ?? true;
         const seq = ++contentSeq;
-        if (q.length < 3) {
+        if (q.length < 3 || !enabled) {
             contentHits = [];
             contentPending = false;
             return;

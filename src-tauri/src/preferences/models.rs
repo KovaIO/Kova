@@ -54,6 +54,7 @@ pub struct GeneralPreferences {
     pub show_menu_bar: bool,
     pub language: String,
     pub monitor_dim: u8,
+    pub content_search: bool,
 }
 
 impl Default for GeneralPreferences {
@@ -63,6 +64,7 @@ impl Default for GeneralPreferences {
             show_menu_bar: true,
             language: "en".to_string(),
             monitor_dim: 100,
+            content_search: true,
         }
     }
 }

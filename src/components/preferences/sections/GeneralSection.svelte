@@ -77,6 +77,18 @@
         </PreferenceItem>
     </div>
 
+    <PreferenceItem
+        label="Search inside files"
+        description="Match text inside PDFs, documents and text files from the launcher"
+    >
+        <Toggle
+            label=""
+            id="content-search"
+            checked={general?.content_search ?? true}
+            onchange={(content_search) => updateGeneral({ content_search })}
+        />
+    </PreferenceItem>
+
     <!-- <PreferenceItem
         label="Language"
         description="Select your preferred language for the interface"

@@ -38,6 +38,20 @@ pub fn refresh(db_path: &Path, paths: &[String]) {
     let _ = refresh_with(&mut conn, paths);
 }
 
+/// Full scan + reindex, for when the setting turns back on.
+pub fn rebuild(db_path: &Path) {
+    let entries = crate::launcher::get_launcher_entries();
+    refresh(db_path, &crate::launcher::file_paths(&entries));
+}
+
+/// Empties the index — called the moment the setting is turned off.
+pub fn clear(db_path: &Path) {
+    let Ok(conn) = open_db(db_path) else {
+        return;
+    };
+    let _ = clear_rows(&conn);
+}
+
 pub fn search(db_path: &Path, query: &str) -> Vec<ContentHit> {
     let q = query.trim();
     if q.chars().count() < MIN_QUERY_LEN {
@@ -57,7 +71,26 @@ fn open_db(db_path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+// Missing column (unmigrated db) falls back to enabled
+fn enabled(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT content_search FROM general_preferences LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap_or(true)
+}
+
+fn clear_rows(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM content_fts", [])?;
+    conn.execute("DELETE FROM content_meta", [])?;
+    Ok(())
+}
+
 pub fn refresh_with(conn: &mut Connection, paths: &[String]) -> Result<()> {
+    if !enabled(conn) {
+        return clear_rows(conn);
+    }
     let existing: HashMap<String, (i64, i64)> = {
         let mut stmt = conn.prepare("SELECT path, mtime, size FROM content_meta")?;
         let rows = stmt.query_map([], |row| {
@@ -103,10 +136,17 @@ pub fn refresh_with(conn: &mut Connection, paths: &[String]) -> Result<()> {
             }
         }
     }
+    // a disable that landed mid-build must not leave its rows behind
+    if !enabled(conn) {
+        clear_rows(conn)?;
+    }
     Ok(())
 }
 
 pub fn search_with(conn: &Connection, query: &str) -> Result<Vec<ContentHit>> {
+    if !enabled(conn) {
+        return Ok(Vec::new());
+    }
     // quoted phrase + trigram = substring match; bm25 weights rank name > path > content.
     // snippet tokens are ~1 char each under trigram, so 100 ≈ a sentence of context
     let phrase = format!("\"{}\"", query.replace('"', "\"\""));
@@ -278,6 +318,46 @@ mod tests {
         assert!(search_with(&conn, "zebra").unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn disabling_the_setting_wipes_and_blocks_search() {
+        let base = std::env::temp_dir().join(format!("kova_gate_{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("secret.txt");
+        std::fs::write(&file, "internal zebra memorandum").unwrap();
+        let path = file.to_string_lossy().to_string();
+
+        let mut conn = test_conn();
+
+        // on: indexed and searchable
+        refresh_with(&mut conn, &[path.clone()]).unwrap();
+        assert_eq!(rows(&conn), 1);
+        assert_eq!(search_with(&conn, "zebra").unwrap().len(), 1);
+
+        // off: rows wiped, further refreshes write nothing
+        conn.execute("UPDATE general_preferences SET content_search = 0", [])
+            .unwrap();
+        refresh_with(&mut conn, &[path.clone()]).unwrap();
+        assert_eq!(rows(&conn), 0);
+
+        // anything forced in while off stays invisible to search
+        store(&mut conn, &path, 0, 0, "stashed zebra content").unwrap();
+        assert!(search_with(&conn, "zebra").unwrap().is_empty());
+
+        // on again: the index rebuilds
+        conn.execute("UPDATE general_preferences SET content_search = 1", [])
+            .unwrap();
+        refresh_with(&mut conn, &[path.clone()]).unwrap();
+        assert_eq!(rows(&conn), 1);
+        assert_eq!(search_with(&conn, "zebra").unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn rows(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM content_meta", [], |row| row.get(0))
+            .unwrap()
     }
 
     #[test]
