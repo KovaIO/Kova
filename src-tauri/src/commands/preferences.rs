@@ -1,4 +1,4 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::{
     app_state::AppState,
@@ -34,10 +34,28 @@ pub fn update_general_preferences(
     state: State<AppState>,
     _app: AppHandle,
 ) -> Result<(), String> {
+    let was_enabled = state
+        .preferences
+        .get_preferences()
+        .map(|p| p.general.content_search)
+        .unwrap_or(true);
+
     with_emit(&state, || {
         state
             .preferences
             .update_general_preferences(prefs.clone())?;
+
+        // off: wipe the index now; on from off: rebuild it in the background
+        if let Ok(dir) = _app.path().app_data_dir() {
+            let db = dir.join("kova.db");
+            if prefs.content_search {
+                if !was_enabled {
+                    std::thread::spawn(move || crate::content_index::rebuild(&db));
+                }
+            } else if was_enabled {
+                crate::content_index::clear(&db);
+            }
+        }
 
         // debug builds skip autostart
         #[cfg(not(debug_assertions))]

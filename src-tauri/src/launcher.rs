@@ -42,6 +42,15 @@ pub fn get_launcher_entries() -> Vec<LauncherEntry> {
     entries
 }
 
+/// File entries only — what the content index cares about.
+pub fn file_paths(entries: &[LauncherEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .map(|e| e.path.clone())
+        .collect()
+}
+
 // Depth and per-root budget keep the first load fast without an index;
 // truncation within a root is DFS-arbitrary.
 // shortcut: depth 4, 4000/root — index if users report missing deep files

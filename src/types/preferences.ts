@@ -11,6 +11,7 @@ export interface GeneralPreferences {
   show_menu_bar: boolean;
   language: string;
   monitor_dim: number;
+  content_search: boolean;
 }
 
 export interface ClipboardPreferences {

@@ -5,13 +5,8 @@ pub async fn get_launcher_entries(app: AppHandle) -> Vec<crate::launcher::Launch
     // icon extraction + directory walks are blocking: keep them off the UI thread
     tauri::async_runtime::spawn_blocking(move || {
         let entries = crate::launcher::get_launcher_entries();
-        // Index refresh runs on its own thread: the first build extracts text
-        // from every file and must not delay name search.
-        let files: Vec<String> = entries
-            .iter()
-            .filter(|e| e.kind == crate::launcher::EntryKind::File)
-            .map(|e| e.path.clone())
-            .collect();
+        // the first index build extracts every file: run it off the search path
+        let files = crate::launcher::file_paths(&entries);
         if let Ok(dir) = app.path().app_data_dir() {
             std::thread::spawn(move || crate::content_index::refresh(&dir.join("kova.db"), &files));
         }
